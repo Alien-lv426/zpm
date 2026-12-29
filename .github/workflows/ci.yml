@@ -1,0 +1,41 @@
+name: Regression tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.14']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Python and command-builder regression tests
+        run: python -m unittest -v test_zpm test_command_builder
+      - name: Bash completion
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PYTHON: python
+        run: bash ./test_completion.bash
+      - name: PowerShell completion
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./test_completion.ps1 -Python python

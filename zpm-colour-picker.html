@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZPM Colour Picker</title>
+<style>
+:root { color-scheme:light; --ink:#19283b; --muted:#43556d; --line:#b8c5d3; --accent:#1555a5; --paper:#e0e6ed; --surface:#ced8e2; --control:#ebeff3; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1440px; margin:0 auto; padding:24px clamp(14px,3vw,40px) 36px; }
+header { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:18px; }
+h1 { font-size:26px; letter-spacing:-.7px; margin:0; line-height:1.2; }
+h2 { font-size:16px; margin:0; line-height:1.4; }
+p { margin:4px 0 0; color:var(--muted); }
+.offline { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); white-space:nowrap; }
+.offline::before { content:""; width:8px; height:8px; border-radius:50%; background:#40845b; }
+.panel { background:var(--paper); border:1px solid var(--line); border-radius:12px; box-shadow:0 2px 6px #21314908; min-width:0; }
+.preview-panel { overflow:hidden; margin-bottom:18px; }
+.preview-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; padding:12px 16px; }
+.preview-controls h2 { margin-right:auto; }
+.control { display:flex; align-items:center; gap:7px; white-space:nowrap; }
+.control label { color:#43536a; font-size:12px; font-weight:600; }
+button,select,input,textarea { font:inherit; }
+button,select,input[type=text],textarea { border:1px solid #aebdcd; border-radius:6px; background:var(--control); color:var(--ink); }
+button,select { padding:7px 10px; cursor:pointer; }
+button:hover { border-color:#7698bf; background:#d3dfea; }
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible { outline:2px solid #3777c8; outline-offset:2px; }
+button.primary { background:var(--accent); color:white; border-color:var(--accent); font-weight:600; }
+button.primary:hover { background:#124783; }
+button.small { font-size:12px; padding:5px 8px; }
+input[type=color] { width:34px; height:32px; border:1px solid #aebdcd; border-radius:5px; background:var(--control); padding:3px; cursor:pointer; }
+input[type=color]::-webkit-color-swatch-wrapper { padding:0; }
+input[type=color]::-webkit-color-swatch { border:0; border-radius:2px; }
+input[type=color]::-moz-color-swatch { border:0; border-radius:2px; }
+.terminal { padding:15px 19px; overflow:auto; background:#012456; color:#c0d0e0; }
+.terminal pre { font:12px/1.55 "Cascadia Mono",Consolas,"Liberation Mono",monospace; margin:0; white-space:pre; min-width:max-content; }
+.preview-foot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:7px; padding:9px 16px; color:var(--muted); font-size:12px; }
+.work-area { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); gap:18px; align-items:start; }
+.panel-head { display:flex; align-items:center; gap:12px; justify-content:space-between; padding:16px 18px 12px; }
+.tabs { display:flex; flex-wrap:wrap; gap:4px; padding:0 18px; border-bottom:1px solid var(--line); }
+.tabs button { border:0; border-radius:4px 4px 0 0; background:transparent; color:var(--muted); padding:9px 12px; border-bottom:2px solid transparent; font-weight:600; }
+.tabs button[aria-selected=true] { border-bottom-color:var(--accent); color:var(--accent); background:#c8daed; }
+.editor { padding:0 18px 14px; }
+.editor-row { display:grid; grid-template-columns:minmax(108px,1fr) minmax(108px,142px) minmax(108px,142px) minmax(100px,122px) auto; gap:9px; align-items:center; padding:8px 0; border-bottom:1px solid #cbd4df; }
+.editor-row:last-child { border-bottom:none; }
+.editor-row.head { padding:9px 0 5px; font-size:11px; color:var(--muted); font-weight:600; border-bottom:0; }
+.key-label { overflow-wrap:anywhere; font-size:13px; font-weight:600; }
+.colour-control { display:grid; grid-template-columns:34px minmax(0,1fr); align-items:center; gap:5px; min-width:0; }
+.hex { padding:6px 4px; width:100%; min-width:0; text-align:center; font:12px/1.5 Consolas,monospace; text-transform:uppercase; }
+.hex[aria-invalid=true] { border-color:#ce3b3b; background:#f1dede; }
+.blink-select { font-size:12px; padding:6px; width:100%; }
+.reset { min-width:54px; }
+.reset:disabled { opacity:.45; cursor:default; }
+.editor-note { margin:8px 0 0; font-size:12px; }
+.range-controls { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
+.range-inputs { display:flex; flex-wrap:wrap; gap:8px; align-items:end; margin-top:8px; }
+.range-inputs label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); flex:1 1 110px; }
+.range-inputs input { width:100%; min-width:0; padding:7px 8px; }
+.range-error { color:#b32020; font-size:12px; }
+
+.output { padding:0 18px 18px; }
+.output-format { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
+.output-format button { font-size:12px; }
+.output-format button[aria-pressed=true] { color:#1555a5; background:#c8daed; border-color:#91abc8; font-weight:600; }
+textarea { width:100%; resize:vertical; display:block; font:12px/1.6 Consolas,"Liberation Mono",monospace; padding:10px; overflow-wrap:anywhere; }
+#export { min-height:110px; background:#d6dfe8; }
+.actions { display:flex; gap:8px; align-items:center; margin-top:10px; flex-wrap:wrap; }
+#copy-status,#import-status { color:var(--muted); font-size:12px; min-height:18px; }
+#import-status.error { color:#b32020; }
+.details { border-top:1px solid var(--line); margin-top:16px; padding-top:12px; }
+summary { cursor:pointer; font-weight:600; }
+#import-value { margin-top:8px; min-height:76px; }
+.help { font-size:12px; }
+.terminal .blink { animation:zpm-blink 1.4s step-end infinite; }
+@keyframes zpm-blink { 0%,100% { color:var(--label-colour); } 50% { color:transparent; } }
+@media (prefers-reduced-motion:reduce) { .terminal .blink { animation:none; } }
+@media(max-width:1060px) { .work-area { grid-template-columns:1fr; } }
+@media(max-width:600px) {
+  main { padding:14px 10px 24px; } header { align-items:flex-start; } h1 { font-size:21px; }
+  .offline { white-space:normal; } .preview-controls { gap:8px 12px; }
+  .panel-head,.editor,.output { padding-left:12px; padding-right:12px; }
+  .tabs { padding:0 10px; } .tabs button { padding:9px 8px; }
+  .editor-row.head { display:none; }
+  .editor-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:6px; padding:10px 0; }
+  .key-label { grid-column:1/-1; font-size:13px; }
+  .colour-control { grid-template-columns:30px minmax(0,1fr); gap:4px; }
+  .colour-control::before { content:attr(data-caption); grid-column:1/-1; font-size:11px; color:var(--muted); }
+  .editor-row input[type=color] { width:30px; }
+  .editor-row .colour-control:nth-of-type(2) { grid-column:2/4; }
+  .blink-select { grid-column:1/3; font-size:12px; }
+  .reset { grid-column:3; grid-row:3; }
+}
+
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1>ZPM Colour Picker</h1><p>Customize ZPM’s report colours and copy the settings straight into your shell.</p></div><div class="offline">Offline · no Zabbix connection</div></header>
+  <section class="panel preview-panel" aria-labelledby="preview-title">
+    <div class="preview-controls">
+      <h2 id="preview-title">Terminal preview</h2>
+      <div class="control"><label for="preset">Terminal</label><select id="preset"><option value="powershell">PowerShell blue</option><option value="black">Dark terminal</option><option value="light">Light terminal</option><option value="custom">Custom</option></select></div>
+      <div class="control"><label for="background">Background</label><input id="background" type="color" value="#012456" title="Preview background"></div>
+      <div class="control"><label for="foreground">Text</label><input id="foreground" type="color" value="#c0d0e0" title="Preview default text colour"></div>
+      <div class="control"><label for="theme">ZPM theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></div>
+    </div>
+    <div class="terminal" id="terminal" tabindex="0" aria-label="Simulated ZPM console; scroll horizontally to view long rows"><pre id="preview"></pre></div>
+    <div class="preview-foot"><span>Background and text colours are included in shell and demo exports.</span><label><input id="diagnostics" type="checkbox"> Show write/diagnostic samples</label></div>
+  </section>
+  <div class="work-area">
+    <section class="panel" aria-labelledby="editor-title">
+      <div class="panel-head"><h2 id="editor-title">Colour settings</h2><button id="reset-all" class="small" type="button">Reset all colours</button></div>
+      <div class="tabs" role="tablist" aria-label="Colour categories"><button type="button" role="tab" id="tab-status" aria-selected="true" aria-controls="editor" data-group="status">Status</button><button type="button" role="tab" id="tab-severity" aria-selected="false" aria-controls="editor" data-group="severity">Severity</button><button type="button" role="tab" id="tab-report" aria-selected="false" aria-controls="editor" data-group="report">Report fields</button><button type="button" role="tab" id="tab-time-left" aria-selected="false" aria-controls="editor" data-group="time-left">Time left</button></div>
+      <div id="editor" class="editor" role="tabpanel" aria-labelledby="tab-status"></div>
+    </section>
+    <section class="panel" aria-labelledby="output-title">
+      <div class="panel-head"><h2 id="output-title">Your configuration</h2></div>
+      <div class="output">
+        <div class="output-format" aria-label="Output format"><button type="button" data-format="map" aria-pressed="true">Colour map</button><button type="button" data-format="powershell" aria-pressed="false">PowerShell</button><button type="button" data-format="bash" aria-pressed="false">Bash</button><button type="button" data-format="demo" aria-pressed="false">Demo command</button></div>
+        <textarea id="export" rows="6" readonly aria-label="Generated configuration" spellcheck="false"></textarea>
+        <div class="actions"><button class="primary" id="copy" type="button">Copy</button><span id="copy-status" role="status" aria-live="polite"></span></div>
+        <p id="output-help" class="help">Paste this value into ZPM_COLOUR_MAP. Only customized keys are exported.</p>
+        <details class="details"><summary>Import an existing colour map</summary><p class="help">Paste the value of ZPM_COLOUR_MAP (not a shell command). Exact keys, * and ? wildcards, time-left ranges, named or hex foreground/background colours, blink modifiers and - (preserve) are supported. Regex keys are not supported by this browser editor.</p><textarea id="import-value" rows="3" spellcheck="false" aria-label="Existing colour map" placeholder="disabled*=849BB5,warning=black/FFD54F,disaster=white/red:blink"></textarea><div class="actions"><button type="button" id="import">Import and replace</button><span id="import-status" role="status" aria-live="polite"></span></div></details>
+        <p class="help details">The theme determines colours for unmodified keys. Background and text are applied to ZPM’s report only, leaving the rest of the shell unchanged. The preview animates blinking automatically unless reduced motion is enabled. Actual blinking depends on your terminal. No data is sent to a server.</p>
+      </div>
+    </section>
+  </div>
+</main>
+<!-- Palette metadata and samples are synchronized from zpm.py; the Python regression suite checks that they remain in sync. -->
+<script id="zpm-data" type="application/json">{"version":"1.0","keys":["active","acknowledged","suppressed","disabled-trigger","disabled-host","disabled-item","unavailable","resolved","closed","not-classified","information","warning","average","high","disaster","event-id","time","host","problem","outcome","header","separator","banner","scope","summary","detail","warning-message","error-message","time-left","time-left-days","time-left-hours","time-left-minutes","time-left-permanent","time-left-unknown","time-left-expired"],"groups":{"status":["active","acknowledged","suppressed","disabled-trigger","disabled-host","disabled-item","unavailable","resolved","closed"],"severity":["not-classified","information","warning","average","high","disaster"],"report":["event-id","time","host","problem","outcome","header","separator","banner","scope","summary","detail","warning-message","error-message"],"time-left":["time-left","time-left-days","time-left-hours","time-left-minutes","time-left-permanent","time-left-unknown","time-left-expired"]},"labels":{"not-classified":"Not classified","information":"Information","warning":"Warning","average":"Average","high":"High","disaster":"Disaster","event-id":"Event ID","time":"Time (UTC)","time-left":"Time Left (all)","host":"Host","problem":"Problem","outcome":"Outcome","time-left-days":"Days","time-left-hours":"Hours","time-left-minutes":"Minutes","time-left-permanent":"Permanent","time-left-unknown":"Unknown","time-left-expired":"Expired"},"blink":["disaster","resolved"],"themes":{"dark":{"active":"FF0000","resolved":"00FF00","suppressed":"A3B8CE","acknowledged":"A3B8CE","closed":"71849C","disabled-trigger":"849BB5","disabled-host":"849BB5","disabled-item":"849BB5","unavailable":"D0DDED","not-classified":"B9C1CB","information":"9DC8FC","warning":"FFD54F","average":"FF9838","high":"FF0000","disaster":"FF0000"},"light":{"active":"B91C2B","resolved":"008000","suppressed":"8B4900","acknowledged":"7447A3","closed":"245E9B","disabled-trigger":"40556E","disabled-host":"40556E","disabled-item":"40556E","unavailable":"40556E","not-classified":"53606E","information":"18558A","warning":"806000","average":"A34C00","high":"C74600","disaster":"C00020"}},"named":{"black":"000000","white":"FFFFFF","red":"FF0000","green":"00FF00","dark-green":"008000","yellow":"FFFF00","orange":"FFA500","amber":"FFBF00","blue":"0000FF","cyan":"00FFFF","magenta":"FF00FF","purple":"800080","pink":"FFC0CB","grey":"808080","gray":"808080"},"rows":[{"id":"97000001","host":"demo-web01","description":"HTTP response time is too high","severity":"Warning","severityKey":"warning","status":"active","age":180,"extra":0,"left":""},{"id":"97000002","host":"demo-web02","description":"TLS certificate expires in less than 30 days","severity":"Information","severityKey":"information","status":"acknowledged","age":22000,"extra":0,"left":""},{"id":"97000003","host":"demo-nas02","description":"UPS is not detected","severity":"Average","severityKey":"average","status":"suppressed","age":48000,"extra":259200,"left":"3d"},{"id":"97000004","host":"demo-dns01","description":"DNSSEC is disabled","severity":"Warning","severityKey":"warning","status":"suppressed","age":86400,"extra":0,"left":"Permanent"},{"id":"97000005","host":"demo-dns02","description":"DNSSEC is disabled","severity":"Warning","severityKey":"warning","status":"suppressed","age":90000,"extra":25200,"left":"7h"},{"id":"97000006","host":"demo-db02","description":"PostgreSQL: Backup job failed","severity":"High","severityKey":"high","status":"suppressed","age":94000,"extra":1500,"left":"25m"},{"id":"97000007","host":"demo-app02","description":"Maintenance: Application health check failed","severity":"Warning","severityKey":"warning","status":"suppressed","age":100000,"extra":-1,"left":"1h"},{"id":"97000008","host":"demo-backup","description":"Backup service: Last run did not complete","severity":"Average","severityKey":"average","status":"disabled-trigger","age":172800,"extra":0,"left":""},{"id":"97000009","host":"demo-retired","description":"Windows: Zabbix agent is not available","severity":"High","severityKey":"high","status":"disabled-host","age":259200,"extra":0,"left":""},{"id":"97000010","host":"demo-router","description":"Interface eth2: Link down","severity":"Warning","severityKey":"warning","status":"disabled-item","age":380000,"extra":0,"left":""},{"id":"97000011","host":"demo-legacy","description":"Unknown trap received","severity":"Not classified","severityKey":"not-classified","status":"unavailable","age":420000,"extra":0,"left":""},{"id":"97000012","host":"demo-nas03","description":"Disk I/O latency above threshold","severity":"High","severityKey":"high","status":"resolved","age":550,"extra":60,"left":""},{"id":"97000013","host":"demo-nas04","description":"Storage pool is degraded","severity":"Disaster","severityKey":"disaster","status":"closed","age":691200,"extra":172800,"left":""}],"timeLeftThemes":{"dark":{"time-left-hours":"FFD54F","time-left-minutes":"FF0000","time-left-permanent":"A3B8CE","time-left-unknown":"849BB5","time-left-expired":"FF0000"},"light":{"time-left-hours":"806000","time-left-minutes":"B91C2B","time-left-permanent":"53606E","time-left-unknown":"53606E","time-left-expired":"B91C2B"}}}</script>
+<script>
+'use strict';
+// Keep overrides independent from theme defaults, exactly as ZPM does. The
+// browser never reads environment variables, credentials, or live problems.
+const data = JSON.parse(document.getElementById('zpm-data').textContent);
+const keys = data.keys;
+const groups = data.groups;
+const labels = data.labels;
+const defaultBlink = new Set(data.blink);
+const settings = {theme:'dark', background:'#012456', foreground:'#c0d0e0', overrides:{}, ranges:[], group:'status', format:'powershell', diagnostics:false};
+const $ = id => document.getElementById(id);
+const presets = {powershell:['#012456','#c0d0e0','dark'], black:['#0c0c0c','#cccccc','dark'], light:['#ffffff','#253040','light']};
+function cleanHex(value) {
+  const s = value.trim().replace(/^#/, '').toUpperCase();
+  return /^[0-9A-F]{6}$/.test(s) ? s : null;
+}
+// Numeric rules use the exact expiry in seconds, not the rounded preview.
+// Keep unit normalization and range boundaries identical to the Python CLI.
+function rangeOf(name) {
+  name=name.trim().toLowerCase();
+  if(!name.startsWith('time-left[')||name.includes('*')||name.includes('?')) return null;
+  const m=name.match(/^time-left\[([^.]*)\.\.([^.]*)\]$/);
+  if(!m||(!m[1]&&!m[2])) throw new Error('Use a range such as time-left[0..1h] or time-left[7d..].');
+  function bound(v) {
+    if(!v||v==='0') return 0;
+    const unit=v.trim().match(/^([1-9][0-9]{0,8})([smhdw])$/);
+    if(!unit) throw new Error('Use a positive duration such as 30m, 2h, 7d, or zero.');
+    const seconds=Number(unit[1])*({s:1,m:60,h:3600,d:86400,w:604800}[unit[2]]);
+    if(seconds>3650*86400) throw new Error('Duration must not exceed 3650 days.');
+    return seconds;
+  }
+  const low=bound(m[1]),high=m[2]?bound(m[2]):null;
+  if(high!==null&&low>=high) throw new Error('Range start must be less than its end.');
+  function compact(n) {
+    if(!n) return '0';
+    for(const [unit,size] of [['d',86400],['h',3600],['m',60],['s',1]]) if(n%size===0) return String(n/size)+unit;
+  }
+  return {key:`time-left[${compact(low)}..${high===null?'':compact(high)}]`,low,high};
+}
+function inheritance(key) {
+  return key?.startsWith('time-left-')||key?.startsWith('time-left[')?['time-left']:[];
+}
+function overrideFor(key,property,fallbacks=inheritance(key)) {
+  for(const k of [key,...fallbacks]) {
+    const value=settings.overrides[k]?.[property];
+    if(value!==null&&value!==undefined) return value;
+  }
+}
+function actualColour(key,fallbacks=inheritance(key)) {
+  const theme=data.themes[settings.theme],durationTheme=data.timeLeftThemes[settings.theme];
+  const inheritedTheme=[key,...fallbacks].map(k=>theme[k]??durationTheme[k]).find(v=>v!==undefined);
+  return overrideFor(key,'colour',fallbacks) ?? inheritedTheme ?? settings.foreground.slice(1).toUpperCase();
+}
+function actualBackground(key,fallbacks=inheritance(key)) {
+  return overrideFor(key,'background',fallbacks) ?? settings.background.slice(1).toUpperCase();
+}
+function actualBlink(key,fallbacks=inheritance(key)) { return overrideFor(key,'blink',fallbacks) ?? defaultBlink.has(key); }
+function durationKeys(r) {
+  if(r.status!=='suppressed') return [];
+  const seconds=r.extra<0?3600:r.extra;
+  const category='time-left-'+(seconds===0?'permanent':seconds>=86400?'days':seconds>=3600?'hours':'minutes');
+  let rule=null;
+  if(seconds>0) rule=[...settings.ranges].reverse().map(rangeOf).find(q=>settings.overrides[q.key]&&q.low<=seconds&&(q.high===null||seconds<q.high));
+  return rule?[rule.key,category,'time-left']:[category,'time-left'];
+}
+function setOverride(key, updates) {
+  const o = {colour:null, background:null, blink:null, ...settings.overrides[key], ...updates};
+  if (o.colour === null && o.background === null && o.blink === null) delete settings.overrides[key];
+  else settings.overrides[key] = o;
+}
+
+function mapValue() {
+  return [...keys,...settings.ranges].filter(k => Object.hasOwn(settings.overrides,k)).map(k => {
+    const o = settings.overrides[k];
+    return k+'='+ (o.colour ?? 'default') + (o.background === null ? '' : '/'+o.background) + (o.blink === null ? '' : o.blink ? ':blink' : ':steady');
+  }).join(',') || '*=default';
+}
+function exportValue(format) {
+  const value = mapValue();
+  const fg=settings.foreground.slice(1).toUpperCase();
+  const bg=settings.background.slice(1).toUpperCase();
+  if (format==='powershell') return `$env:ZPM_COLOUR_THEME = '${settings.theme}'\n$env:ZPM_FOREGROUND = '${fg}'\n$env:ZPM_BACKGROUND = '${bg}'\n$env:ZPM_COLOUR_MAP = '${value}'`;
+  if (format==='bash') return `export ZPM_COLOUR_THEME='${settings.theme}'\nexport ZPM_FOREGROUND='${fg}'\nexport ZPM_BACKGROUND='${bg}'\nexport ZPM_COLOUR_MAP='${value}'`;
+  // Reset inherited settings before the trial. A normal --colour-map
+  // invocation overlays environment keys, so a plain partial map would not
+  // necessarily reproduce the preview on an already customized terminal.
+  if (format==='demo') return `zpm --demo --colour --no-json --no-raw --colour-theme ${settings.theme} --foreground ${fg} --background ${bg} --colour-map '${value === '*=default' ? value : '*=default,'+value}'`;
+  return value;
+}
+function parseMap(text) {
+  // Expand simple globs as a whole-key match; reject Python regexes rather
+  // than risk silently interpreting them using a different regex engine.
+  // Keep the last effective value per component until all assignments have
+  // been applied, matching the CLI's full replacement and dash semantics.
+  const raw={};
+  if (!text.trim()) throw new Error('Paste a colour map first.');
+  if (/(^|,)\s*regex:/i.test(text)) throw new Error('Regex keys cannot be imported. Use exact keys or * / ? patterns.');
+  const entries=text.split(',');
+  // Collect all explicitly declared ranges before expanding globs. This
+  // lets *=default and time-left* reset dynamically defined keys as well.
+  const ranges=[...new Set(entries.map(entry=>rangeOf(entry.split('=')[0])?.key).filter(Boolean))];
+  for(const entry of entries) {
+    const m=entry.trim().match(/^([^=]+)=([^=]+)$/);
+    if(!m) throw new Error('Expected NAME=COLOUR: '+entry);
+    const pattern=m[1].trim().toLowerCase().replace(/ /g,'-');
+    const source='^'+[...pattern].map(c=>c==='*'?'.*':c==='?'?'.':c.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('')+'$';
+    const range=rangeOf(m[1]);
+    const matching=range?[range.key]:[...keys,...ranges].filter(k=>new RegExp(source).test(k));
+    if(!matching.length) throw new Error('Unknown colour key: '+pattern);
+    const value=m[2].trim().toLowerCase(), colon=value.indexOf(':');
+    const shades=colon<0?value:value.slice(0,colon);
+    const modifier=colon<0?'':value.slice(colon+1).trim();
+    const slash=shades.indexOf('/'), fg=(slash<0?shades:shades.slice(0,slash)).trim();
+    const bg=slash<0?'':shades.slice(slash+1).trim();
+    const patch=fg==='-'||(slash>=0&&bg==='-')||(colon>=0&&modifier==='-');
+    const omitted=patch?'-':'default';
+    const parts=[fg,slash>=0?bg:omitted,colon>=0?modifier:omitted];
+    for(const k of matching) {
+      const current=raw[k]??['default','default','default'];
+      delete raw[k]; // last assignment decides overlapping range priority
+      raw[k]=parts.map((part,i)=>part==='-'?current[i]:part);
+    }
+  }
+  const result={};
+  function parseShade(shade) {
+    if(shade==='default') return null;
+    const colour=Object.hasOwn(data.named,shade)?data.named[shade]:cleanHex(shade);
+    if(colour===null) throw new Error('Unknown colour: '+shade);
+    return colour;
+  }
+  for(const [key,parts] of Object.entries(raw)) {
+    const colour=parseShade(parts[0]), background=parseShade(parts[1]);
+    if(!['default','blink','steady'].includes(parts[2])) throw new Error('Use :blink, :steady, :default or :- after the colour.');
+    const blink=parts[2]==='default'?null:parts[2]==='blink';
+    if(colour!==null||background!==null||blink!==null) result[key]={colour,background,blink};
+  }
+  return {overrides:result,ranges:Object.keys(result).filter(k=>k.startsWith('time-left['))};
+}
+
+function span(text,key,fallbacks=inheritance(key)) {
+  const el=document.createElement('span'); el.textContent=text;
+  if (key) {
+    el.style.color='#'+actualColour(key,fallbacks);
+    if (overrideFor(key,'background',fallbacks)!=null) el.style.backgroundColor='#'+actualBackground(key,fallbacks);
+    if (actualBlink(key,fallbacks)) { el.style.setProperty('--label-colour','#'+actualColour(key,fallbacks)); el.classList.add('blink'); }
+  }
+  return el;
+}
+function renderPreview() {
+  const terminal=$('terminal'), preview=$('preview');
+  terminal.style.backgroundColor=settings.background;
+  terminal.style.color=settings.foreground;
+  preview.replaceChildren();
+  function line(text,key) { preview.append(span(text,key),'\n'); }
+  // Use relative times from the real demo fixtures and the same visible
+  // columns. Preview diagnostics are examples, not statements about a server.
+  const now=Date.now();
+  const formatTime=age=>new Date(now-age*1000).toISOString().slice(0,16).replace('T',' ')+'Z';
+  const rows=data.rows.map(r=> ({...r, displayAge:['resolved','closed'].includes(r.status)?r.extra:r.age})).sort((a,b)=>a.displayAge-b.displayAge);
+  const headers=['Event ID','Time (UTC)','Status','Time Left','Severity','Host','Problem'];
+  const columnKeys=['event-id','time',null,'time-left',null,'host','problem'];
+  const widths=headers.map((h,i)=>i===headers.length-1?h.length:Math.max(h.length,...rows.map(r=>[r.id,formatTime(r.displayAge),r.status,r.left,r.severity,r.host,r.description][i].length)));
+  function tableLine(values, rowKeys) {
+    values.forEach((v,i)=>{ if(i) preview.append(' ',span('|','separator'),' '); const k=rowKeys[i];preview.append(Array.isArray(k)?span(v,k[0],k.slice(1)):span(v,k)); if(i<values.length-1) preview.append(' '.repeat(Math.max(0,widths[i]-v.length))); }); preview.append('\n');
+  }
+  line('Zabbix Problem Manager CLI v'+data.version+' | list | DEMO (simulated data; no Zabbix connection)','banner');
+  line('Showing: All sample problem statuses','scope');
+  line('Recently resolved: Last 5 minutes (from the demo display period).','scope');
+  line('Historical closed problems: recovered in the last 30 days.','scope');
+  tableLine(headers,headers.map(()=> 'header'));
+  line(widths.map(w=>'-'.repeat(w)).join('-+-'),'separator');
+  for(const r of rows) tableLine([r.id,formatTime(r.displayAge),r.status,r.left,r.severity,r.host,r.description],columnKeys.map((k,i)=>i===2?r.status:i===3?durationKeys(r):i===4?r.severityKey:k));
+  line('Matched: '+rows.length,'summary');
+  if(settings.diagnostics) {
+    preview.append('\n');
+    line('Example write/diagnostic output (simulated)','scope');
+    preview.append(span('Outcome','header'),' ',span('|','separator'),' ',span('planned','outcome'),'\n');
+    line('  Trigger is explicitly disabled.','detail');
+    line('WARNING: A failed suppression change may leave an event unsuppressed.','warning-message');
+    line('ERROR: Example API request failed.','error-message');
+  }
+}
+function renderOutput() {
+  $('export').value=exportValue(settings.format);
+  $('copy-status').textContent='';
+  const hints={map:'Paste this value into ZPM_COLOUR_MAP. Use PowerShell, Bash or Demo command to copy the theme, foreground and background settings as well.',powershell:'Run these in PowerShell, or add them to your profile to retain the palette.',bash:'Run these in Bash, or add them to ~/.bashrc to retain the palette.',demo:'Try the preview in your actual terminal. This resets inherited overrides for this invocation only.'};
+  $('output-help').textContent=hints[settings.format];
+  document.querySelectorAll('[data-format]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.format===settings.format)));
+}
+function refresh() { renderPreview(); renderOutput(); }
+function renderEditor() {
+  const panel=$('editor'); panel.replaceChildren();
+  panel.setAttribute('aria-labelledby','tab-'+settings.group);
+  const heading=document.createElement('div'); heading.className='editor-row head';
+  for(const name of ['Label','Foreground','Background','Blink','']) { const e=document.createElement('span'); e.textContent=name; heading.append(e); }
+  panel.append(heading);
+  const syncRows=[];
+  const groupKeys=settings.group==='time-left'?[...groups[settings.group],...settings.ranges]:groups[settings.group];
+  for(const key of groupKeys) {
+    const row=document.createElement('div'); row.className='editor-row'; row.dataset.key=key;
+    const isRange=key.startsWith('time-left[');
+    const name=labels[key]??key;
+    const label=document.createElement('label'); label.className='key-label'; label.textContent=name; label.htmlFor='hex-'+key;
+    const blink=document.createElement('select'); blink.className='blink-select'; blink.setAttribute('aria-label',`${name} blinking`);
+    for(const [value,title] of [['default',defaultBlink.has(key)?'Default (blink)':'Default'],['steady','Steady'],['blink','Blink']]) { const option=document.createElement('option'); option.value=value; option.textContent=title; blink.append(option); }
+    const reset=document.createElement('button'); reset.type='button'; reset.className='small reset'; reset.textContent=isRange?'Remove':'Reset'; reset.setAttribute('aria-label',isRange?`Remove ${name}`:`Reset ${name} foreground, background and blink`);
+    // Each colour can be reset independently by entering "default". The
+    // background swatch still displays the actual inherited base colour,
+    // although the text input makes clear that no override is set.
+    function colourControl(property,caption,id,effective) {
+      const wrapper=document.createElement('div'); wrapper.className='colour-control'; wrapper.dataset.caption=caption;
+      const picker=document.createElement('input'); picker.type='color'; picker.setAttribute('aria-label',`${name} ${caption.toLowerCase()} picker`);
+      const hex=document.createElement('input'); hex.type='text'; hex.id=id; hex.className='hex'; hex.maxLength=7; hex.spellcheck=false; hex.setAttribute('aria-label',`${name} ${caption.toLowerCase()} RGB hex or default`);
+      function syncColour() {
+        picker.value='#'+effective(key);
+        hex.value=settings.overrides[key]?.[property] ?? (property==='background'?'default':effective(key));
+        hex.title=settings.overrides[key]?.[property]==null?'Default: '+effective(key)+' (type default to restore)':'Custom colour (type default to restore)';
+        hex.removeAttribute('aria-invalid');
+      }
+      picker.addEventListener('input',()=>{ setOverride(key,{[property]:cleanHex(picker.value)});sync();syncOtherRows();refresh(); });
+      hex.addEventListener('input',()=>{
+        const isDefault=hex.value.trim().toLowerCase()==='default';
+        const colour=cleanHex(hex.value);
+        if(!isDefault && colour===null) { hex.setAttribute('aria-invalid','true'); return; }
+        hex.removeAttribute('aria-invalid');
+        setOverride(key,{[property]:isDefault?null:colour});
+        picker.value='#'+effective(key); reset.disabled=!isRange&&!Object.hasOwn(settings.overrides,key); syncOtherRows(); refresh();
+      });
+      hex.addEventListener('blur',syncColour);
+      hex.addEventListener('keydown',e=>{ if(e.key==='Enter') hex.blur(); });
+      wrapper.append(picker,hex); return {wrapper,syncColour};
+    }
+    const fg=colourControl('colour','Foreground','hex-'+key,actualColour);
+    const bg=colourControl('background','Background','bg-'+key,actualBackground);
+    function sync() { fg.syncColour();bg.syncColour();blink.value=settings.overrides[key]?.blink===true?'blink':settings.overrides[key]?.blink===false?'steady':'default'; reset.disabled=!isRange&&!Object.hasOwn(settings.overrides,key); }
+    function syncOtherRows() { if(key==='time-left') for(const other of syncRows) if(other!==sync) other(); }
+    blink.addEventListener('change',()=>{ setOverride(key,{blink:blink.value==='default'?null:blink.value==='blink'}); sync(); syncOtherRows(); refresh(); });
+    reset.addEventListener('click',()=>{ delete settings.overrides[key]; if(isRange) {settings.ranges=settings.ranges.filter(k=>k!==key);renderEditor();} else {sync();syncOtherRows();} refresh(); });
+    row.append(label,fg.wrapper,bg.wrapper,blink,reset); panel.append(row); sync();syncRows.push(sync);
+  }
+  const note=document.createElement('p'); note.className='editor-note'; note.textContent=settings.group==='time-left'?'Unset duration colours inherit Time Left (all), then the theme. Custom ranges override categories; later overlapping ranges win.':'Enter default to restore one colour. Reset restores both colours and the theme’s blink policy. Unset backgrounds inherit the report background.'; panel.append(note);
+  if(settings.group==='time-left') {
+    const form=document.createElement('form');form.className='range-controls';
+    const title=document.createElement('h2');title.textContent='Add duration range';
+    const help=document.createElement('p');help.className='help';help.textContent='Start is inclusive; end is exclusive. Use m, h, d or w. Leave the end blank for no upper limit.';
+    const controls=document.createElement('div');controls.className='range-inputs';
+    function field(caption,id,placeholder) {const label=document.createElement('label');label.textContent=caption;const input=document.createElement('input');input.type='text';input.id=id;input.placeholder=placeholder;label.append(input);controls.append(label);return input;}
+    const start=field('From','range-start','0'),end=field('To','range-end','7d');
+    const add=document.createElement('button');add.type='submit';add.id='add-range';add.className='primary';add.textContent='Add range';controls.append(add);
+    const error=document.createElement('p');error.className='range-error';error.setAttribute('role','status');
+    form.append(title,help,controls,error);panel.append(form);
+    form.addEventListener('submit',event=>{event.preventDefault();try {
+      const range=rangeOf(`time-left[${start.value.trim()||'0'}..${end.value.trim()}]`);
+      if(settings.ranges.includes(range.key)) throw new Error('That range already exists.');
+      settings.ranges.push(range.key);setOverride(range.key,{colour:data.named.orange});renderEditor();refresh();$('hex-'+range.key).focus();
+    } catch(err) {error.textContent=err.message;} });
+  }
+}
+
+function setGroup(group) {
+  settings.group=group;
+  document.querySelectorAll('[data-group]').forEach(b=>{ const active=b.dataset.group===group; b.setAttribute('aria-selected',String(active)); b.tabIndex=active?0:-1; });
+  renderEditor();
+}
+document.querySelectorAll('[data-group]').forEach(b=>{ b.addEventListener('click',()=>setGroup(b.dataset.group)); b.addEventListener('keydown',e=>{ const list=Object.keys(groups); let index=list.indexOf(settings.group); if(e.key==='ArrowRight') index=(index+1)%list.length; else if(e.key==='ArrowLeft') index=(index+list.length-1)%list.length; else if(e.key==='Home') index=0; else if(e.key==='End') index=list.length-1; else return; e.preventDefault(); setGroup(list[index]); $('tab-'+list[index]).focus(); }); });
+document.querySelectorAll('[data-format]').forEach(b=>b.addEventListener('click',()=>{settings.format=b.dataset.format; renderOutput();}));
+$('preset').addEventListener('change',()=>{const p=presets[$('preset').value]; if(!p) return; [settings.background,settings.foreground,settings.theme]=p; $('background').value=p[0]; $('foreground').value=p[1]; $('theme').value=p[2]; renderEditor();refresh();});
+for(const key of ['background','foreground']) $(key).addEventListener('input',()=>{settings[key]=$(key).value; $('preset').value='custom'; renderEditor(); refresh();});
+$('theme').addEventListener('change',()=>{settings.theme=$('theme').value;renderEditor();refresh();});
+$('diagnostics').addEventListener('change',()=>{settings.diagnostics=$('diagnostics').checked;renderPreview();});
+$('reset-all').addEventListener('click',()=>{settings.overrides={};settings.ranges=[];renderEditor();refresh();});
+$('import').addEventListener('click',()=>{const status=$('import-status'); try { const imported=parseMap($('import-value').value); settings.overrides=imported.overrides;settings.ranges=imported.ranges; renderEditor();refresh(); status.className='';status.textContent='Imported '+Object.keys(imported.overrides).length+' custom keys.'; } catch(err) {status.className='error';status.textContent=err.message;} });
+$('copy').addEventListener('click',async()=>{const area=$('export');try { if(!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable'); await navigator.clipboard.writeText(area.value); $('copy-status').textContent='Copied.'; } catch { area.focus();area.select(); try { if(!document.execCommand('copy')) throw new Error('Copy unavailable'); $('copy-status').textContent='Copied.'; } catch { $('copy-status').textContent='Selected. Press Ctrl+C (or Cmd+C) to copy.'; } } });
+setGroup('status'); refresh();
+</script>
+</body>
+</html>

@@ -66,3 +66,8 @@ Assert-Completion 'zpm --sort-by=ho' @('--sort-by=host')
 Assert-Completion 'zpm --rev' @('--reverse')
 Assert-Completion 'zpm --no-rev' @('--no-reverse')
 Write-Output 'PowerShell completion integration tests passed.'
+
+
+# Assert-Completion deliberately sets LASTEXITCODE to a nonzero sentinel.
+# Report success only after all assertions have passed; CI propagates this code.
+exit 0

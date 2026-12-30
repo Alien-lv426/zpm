@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.1 — relative age filter correction
+
+- Add --newer-than (ZPM_NEWER_THAN) as the inclusive maximum age counterpart
+  to --older-than. Both can define a relative age range, with invalid ranges
+  rejected before contacting Zabbix.
+- Update help, documentation, shell completion and the offline command builder.
+  A maximum age bounds historical searches by original start time.
+- Correct the PowerShell integration test's successful exit code for GitHub
+  Actions. No test assertions have been removed.
+
 ## v1.0 — first public release
 
 December 2026. Promotes the v0.75 feature set to the first public release, with public-facing documentation, MIT licence, and automated regression tests. No new runtime features.

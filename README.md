@@ -2,7 +2,7 @@
 
 A fast, standalone command-line utility for listing and managing Zabbix problems and trigger definitions. Built for administrators who want to work from a terminal, automate repetitive tasks, or avoid opening the Zabbix web interface for everyday problem management.
 
-**Version 1.0 — first public release.** Python 3.10 or later; standard library only. No pip dependencies, web server or Docker required. Runs on Windows and Linux.
+**Version 1.0.1 — maintenance update.** Python 3.10 or later; standard library only. No pip dependencies, web server or Docker required. Runs on Windows and Linux.
 
 ## Try it without connecting to Zabbix
 
@@ -84,6 +84,8 @@ Once the `zpm` command is available, try:
 | Find problems on matching hosts | `zpm --host "nas*"` |
 | Search descriptions | `zpm --problem "*disk*"` |
 | Use a regular expression | `zpm --problem "disk\|storage" --regex` |
+| List problems that started within the last two hours | `zpm --newer-than 2h` |
+| List problems between one and 24 hours old | `zpm --older-than 1h --newer-than 24h` |
 | Include seven days of closed history | `zpm --status any --history-days 7` |
 | Inspect suppressed problems and time remaining | `zpm --status suppressed` |
 | Export open, active problems | `zpm --status active --csv` |

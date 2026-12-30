@@ -1,4 +1,4 @@
-# ZPM CLI — full reference (v1.0)
+# ZPM CLI — full reference (v1.0.1)
 
 A standalone command-line utility for managing Zabbix
 trigger problems and host trigger definitions. It connects directly to the Zabbix JSON-RPC API; no
@@ -344,6 +344,7 @@ to use the normal Python validation settings.
 | --event-id (repeatable) | ZPM_EVENT_ID | 123456,123457 |
 | --trigger-id (repeatable) | ZPM_TRIGGER_ID | 12345,12346 |
 | --older-than | ZPM_OLDER_THAN | 7d |
+| --newer-than | ZPM_NEWER_THAN | 2h |
 | --from | ZPM_FROM | 2026-11-01 |
 | --to | ZPM_TO | 2026-11-30 |
 | --regex / --no-regex | ZPM_REGEX | 1 |
@@ -1109,11 +1110,11 @@ its resolution date:
 Set ZPM_HISTORY_DAYS=90 to change the default history window. Valid values
 are 1-3650 days. Explicit --history-days requires --status closed; the
 environment variable is ignored on other listings. The history window is
-based on recovery time; --from/--to and --older-than refer to when the
+based on recovery time; --from/--to, --older-than and --newer-than refer to when the
 original problem STARTED.
 
-An explicit start-date boundary (--from and/or --to, including inherited date
-settings) overrides the built-in or environment recovery lookback. For example:
+An explicit start-date boundary (--from and/or --to) or --newer-than, including inherited
+settings, overrides the built-in or environment recovery lookback. For example:
 
     zpm --status closed --from 2026-01-01 --to 2026-01-02
 
@@ -1332,7 +1333,7 @@ The three actions have ZPM_ environment equivalents in the defaults table.
 ZPM_TRIGGER_ID applies only to trigger actions. Common selection filters
 (ZPM_HOST, ZPM_PROBLEM, ZPM_SEVERITY) still apply. Inherited event-only
 settings (such as ZPM_STATUS=active,resolved, ZPM_EVENT_ID, ZPM_FROM,
-ZPM_TO, ZPM_OLDER_THAN, ZPM_HISTORY_DAYS, ZPM_DURATION and ZPM_MESSAGE)
+ZPM_TO, ZPM_OLDER_THAN, ZPM_NEWER_THAN, ZPM_HISTORY_DAYS, ZPM_DURATION and ZPM_MESSAGE)
 are ignored for trigger actions. Explicit event-only options are rejected
 with the conflicting action and an explanation of how to correct the command.
 In particular, remove --status (including --status any) when disabling or
@@ -1411,13 +1412,32 @@ commas; in regex mode only top-level, unescaped commas separate patterns
 | --regex | Search anywhere in the host name, description, status name and severity name using Python regular expressions; use anchors for exact or prefix matches. |
 | --severity VALUE | Exact number 0-5 or name/pattern; accepts wildcards, substring or regex matching against severity names. Multiple values separated by commas or spaces, or repeated switches. |
 | --status VALUE | any (all statuses), active, acknowledged, suppressed, disabled-trigger, disabled-host, disabled-item, unavailable, resolved, closed; accepts wildcards, substring or regex patterns. Multiple values separated by commas or spaces, or repeated switches. Resolved is recent, closed is historical. Both are opt-in and read-only. |
-| --history-days DAYS | Closed-history recovery-time lookback (default 30; 1-3650 days). Start dates override the default; explicit --history-days intersects both. Event IDs bypass it. |
+| --history-days DAYS | Closed-history recovery-time lookback (default 30; 1-3650 days). Start dates or --newer-than override the default; explicit --history-days intersects both. Event IDs bypass it. |
 | --event-id ID | Exact event ID; multiple IDs separated by commas or spaces, or repeated switches. |
 | --trigger-id ID | Exact trigger ID (only trigger actions); same multiple-ID syntax. |
-| --older-than DURATION | At least this much time since the problem started. |
+| --older-than DURATION | At least this much time since the problem started (inclusive). |
+| --newer-than DURATION | At most this much time since the problem started (inclusive). |
 | --from YYYY-MM-DD | Problem start on or after this UTC date (inclusive). |
 | --to YYYY-MM-DD | Problem start on or before this UTC date (inclusive). |
 | --all | Explicit unfiltered scope for write actions; cannot be combined with selection filters. |
+
+Relative age filters use the original problem start time, not recovery time.
+They accept positive durations in s, m, h, d or w, up to 3650 days.
+Use both for an inclusive range; the minimum must not exceed the maximum.
+Unknown start times cannot match an age filter. Explicit age switches override
+their matching environment variables. Demo ignores inherited selectors.
+
+    zpm --list --newer-than 2h
+    zpm --list --older-than 1h --newer-than 24h
+    zpm --close --host 'nas*' --newer-than 30m --dry-run
+
+Age filters can combine with absolute UTC dates and other problem filters.
+They are not valid for trigger-definition actions. Explicit --all clears
+inherited age filters but cannot be combined with explicit age filters.
+--newer-than bounds closed history by start time; explicit --history-days
+also constrains recovery time. --older-than alone retains the normal closed
+history lookback. JSON includes age_range with inclusive minimum_seconds and
+maximum_seconds (null for an omitted bound).
 
 Example: zpm --list --host 'nas*' --severity high
 

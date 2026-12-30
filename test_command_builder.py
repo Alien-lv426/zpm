@@ -54,7 +54,7 @@ class CommandBuilderTests(unittest.TestCase):
         self.assertEqual(set(data["actions"]), set(zpm.ACTIONS))
         self.assertEqual(data["statuses"], list(zpm.STATUSES))
         self.assertEqual(data["severities"], list(zpm.SEVERITIES))
-        expected=["ids","problem","from","to","age","history"]
+        expected=["ids","problem","from","to","age","newerAge","history"]
         self.assertEqual(data["domainChanges"],[expected,expected,[],[]])
         return data["results"]
 
@@ -113,7 +113,7 @@ class CommandBuilderTests(unittest.TestCase):
             "operation":"list","host":"nas*","problem":"disk","matching":"partial",
             "statuses":["active","resolved","closed"],"severities":["Warning","High"],
             "ids":"9100013, 9100014","from":"2026-01-01","to":"2026-12-28",
-            "age":"1h","history":"90","sort":"severity","direction":"reverse",
+            "age":"1h","newerAge":"24h","history":"90","sort":"severity","direction":"reverse",
             "format":"csv","description":"width","length":"120",
             "pager":"off","colour":"off","theme":"dark","colourMap":"active=red,disabled*=grey",
             "url":"https://example.test:12443/api_jsonrpc.php","tokenFile":"C:\\some folder\\token.txt",
@@ -127,6 +127,7 @@ class CommandBuilderTests(unittest.TestCase):
         self.assertEqual(a.host,"nas*")
         self.assertTrue(a.partial)
         self.assertEqual(a.older_than,3600)
+        self.assertEqual(a.newer_than,86400)
         self.assertEqual(a.history_days,90)
         self.assertEqual(a.sort_by,"severity")
         self.assertTrue(a.reverse)
@@ -137,6 +138,17 @@ class CommandBuilderTests(unittest.TestCase):
         self.assertTrue(a.relaxed_ca)
         self.assertEqual(a.token_file,args["tokenFile"])
         self.assertEqual(shlex.split(result["command"]),["zpm",*result["args"]])
+
+    def test_newer_than_scopes_writes_and_all_clears_the_filter(self):
+        scoped, cleared, trigger = self.compose([
+            {"operation":"close","newerAge":"2h"},
+            {"all":True,"newerAge":"2h"},
+            {"operation":"list-disabled-triggers","newerAge":"2h"},
+        ])
+        self.assertEqual(self.parsed(scoped).newer_than,7200)
+        self.assertTrue(self.parsed(scoped).dry_run)
+        self.assertIsNone(self.parsed(cleared,{"ZPM_NEWER_THAN":"1h"}).newer_than)
+        self.assertIsNone(self.parsed(trigger,{"ZPM_NEWER_THAN":"1h"}).newer_than)
 
     def test_status_any_and_all_are_distinct(self):
         any_result, all_result = self.compose([
@@ -157,13 +169,14 @@ class CommandBuilderTests(unittest.TestCase):
 
     def test_trigger_actions_omit_problem_only_fields(self):
         case={"operation":"disable-trigger","ids":"123, 456","statuses":["active","resolved"],
-              "from":"2026-01-01","to":"2026-01-02","history":"30","age":"7d",
+              "from":"2026-01-01","to":"2026-01-02","history":"30","age":"7d","newerAge":"2d",
               "message":"stale","duration":"90d","sort":"time-left","maxActions":"5"}
         a=self.parsed(self.compose([case])[0])
         self.assertEqual(a.trigger_id,["123","456"])
         self.assertIsNone(a.event_id)
         self.assertIsNone(a.status)
         self.assertIsNone(a.date_from)
+        self.assertIsNone(a.newer_than)
         self.assertIsNone(a.duration)
         self.assertIsNone(a.message)
         self.assertIsNone(a.sort_by)
@@ -181,7 +194,7 @@ class CommandBuilderTests(unittest.TestCase):
             {"operation":"suppress","host":"nas1"},
             {"ids":"-1"},{"ids":"1,,2"},{"ids":"18446744073709551616"},
             {"from":"2026-02-30"},{"from":"2026-12-28","to":"2026-12-27"},
-            {"age":"0d"},{"statuses":["closed"],"history":"3651"},
+            {"age":"0d"},{"newerAge":"0d"},{"newerAge":"bad"},{"age":"2d","newerAge":"1d"},{"statuses":["closed"],"history":"3651"},
             {"description":"width","length":"3"},
             {"operation":"close","host":"nas1","maxActions":"0"},
             {"host":"one\ntwo"},{"url":"http://example.test/api_jsonrpc.php"},

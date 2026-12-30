@@ -70,4 +70,7 @@ assert_completion time-left --sort-by t
 assert_completion --sort-by=host --sort-by=ho
 assert_completion --reverse --rev
 assert_completion --no-reverse --no-rev
+assert_completion --newer-than --new
+assert_completion 2h --newer-than 2
+assert_completion --newer-than=30m --newer-than=30m
 printf 'Bash completion integration tests passed.\n'

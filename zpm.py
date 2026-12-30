@@ -84,7 +84,7 @@ from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_ope
 # Disabled triggers, hosts and items have distinct cleanup operations to
 # keep ordinary close commands away from disabled monitoring configuration.
 
-VERSION = "1.0"
+VERSION = "1.0.1"
 SEVERITIES = ("Not classified", "Information", "Warning", "Average", "High", "Disaster")
 # The built-in label palettes colour text only. Optional individual label
 # backgrounds and the report-wide base are handled separately. Adapt ZPM's established
@@ -840,6 +840,15 @@ def closed_snapshot(rpc, a: argparse.Namespace, now: int) -> list[ResolvedProble
         if a.date_to_epoch <= 0:
             return []
         query["time_till"] = min(now, a.date_to_epoch - 1)
+    if a.newer_than is not None:
+        # A relative lower bound is as selective as --from. Intersect both
+        # start-time ranges before requesting retained historical events.
+        query["time_from"] = max(query.get("time_from", 0), now - a.newer_than)
+        query["time_till"] = min(query.get("time_till", now), now)
+        if a.older_than is not None:
+            query["time_till"] = min(query["time_till"], now - a.older_than)
+        if query["time_from"] > query["time_till"]:
+            return []
     candidates = rows(rpc, "event.get", query)
     closed = []
     seen = set()
@@ -1203,6 +1212,10 @@ def selected(p: Problem, a: argparse.Namespace, now: int) -> bool:
     # bounds are the inclusive UTC range calculated by parse().
     if a.older_than is not None and (p.clock <= 0 or now - p.clock < a.older_than):
         return False
+    # Newer-than is an inclusive maximum age. Unknown or future start times
+    # cannot prove that the event started within the requested past interval.
+    if a.newer_than is not None and (p.clock <= 0 or not 0 <= now - p.clock <= a.newer_than):
+        return False
     if a.date_from is not None and (p.clock <= 0 or p.clock < a.date_from_epoch):
         return False
     # The upper bound is exclusive midnight after the requested inclusive
@@ -1520,7 +1533,7 @@ def execute(rpc, a: argparse.Namespace, report: dict):
                                     "from_utc": timestamp_utc(max(0, now - days * 86400)) if days is not None else None,
                                     "to_utc": timestamp_utc(now) if days is not None else None,
                                     "by_event_id": bool(a.event_id),
-                                    "by_start_date": bool(a.date_from or a.date_to)}
+                                    "by_start_date": bool(a.date_from or a.date_to or a.newer_than)}
         history = closed_snapshot(rpc, a, now)
         combined = {p.event_id: p for p in problems}
         for p in history:
@@ -2003,6 +2016,7 @@ Filters:
   --severity SEVERITY            e.g. warning,high,disaster
   --event-id ID / --trigger-id ID  Select particular events / triggers
   --from DATE, --to DATE         Start date range (YYYY-MM-DD, UTC)
+  --older-than 7d / --newer-than 2h  Minimum / maximum problem age
   --history-days N               How far back to look for closed problems
   --partial, --regex             Substring or regular-expression matching
 
@@ -2013,9 +2027,8 @@ Safety and output:
   --sort-by FIELD / --reverse    Sort reports (date, host, severity, etc.)
   --json / --csv                  Structured JSON / spreadsheet-ready CSV
   --demo                         Try simulated problems without connecting
-Examples:
-  zpm --demo
-  zpm --problem '*DNSSEC*' --suppress --duration 90d --dry-run
+Examples: zpm --demo
+          zpm --problem '*DNSSEC*' --suppress --duration 90d --dry-run
 Command-line settings override ZPM_ environment defaults. See README.
 Writes require confirmation; unfiltered writes require --all (except cleanup).
 
@@ -2184,6 +2197,12 @@ Listing and filtering:
     zpm --list --status any --history-days 90 --csv > problems.csv
 
     zpm --list --host 'nas*' --csv
+
+  List problems that started within the last two hours:
+    zpm --list --newer-than 2h
+
+  List problems between one and 24 hours old (inclusive):
+    zpm --list --older-than 1h --newer-than 24h
 
   List problems created within an inclusive UTC date range:
     zpm --list --from 2026-11-01 --to 2026-11-30
@@ -2404,12 +2423,13 @@ def parser() -> argparse.ArgumentParser:
     selection.add_argument("--status", type=nonempty, action="extend", nargs="+", metavar="STATUS",
                    help="Problem status or pattern: " + ", ".join(STATUSES) + ". Use any for all statuses, including historical closed problems (normal history lookback applies). Wildcards (*, ?), --partial and --regex are supported. Select multiple with commas, spaces or repeated switches. Each pattern must match a known status. Resolved = recently recovered (time window configured in Zabbix); closed = historical recoveries. Both are read-only and opt-in.")
     selection.add_argument("--history-days", type=history_days, metavar="DAYS",
-                           help=f"Closed-history lookback by recovery time (default: {DEFAULT_HISTORY_DAYS} days). Explicit start dates override the default, but an explicit --history-days combines both. Event IDs bypass it.")
+                           help=f"Closed-history lookback by recovery time (default: {DEFAULT_HISTORY_DAYS} days). Start dates or --newer-than override the default, but an explicit --history-days combines both. Event IDs bypass it.")
     selection.add_argument("--event-id", converter=id_string, action=FilterList, metavar="EVENT_ID",
                            help="Exact event ID; select multiple with commas, spaces or repeated switches.")
     selection.add_argument("--trigger-id", converter=id_string, action=FilterList, metavar="TRIGGER_ID",
                            help="Exact trigger ID for trigger actions; multiple IDs separated by commas, spaces or repeated switches. Environment: ZPM_TRIGGER_ID.")
-    selection.add_argument("--older-than", type=duration, help="Minimum problem age, e.g. 7d.")
+    selection.add_argument("--older-than", type=duration, help="Minimum problem age since start, inclusive, e.g. 7d. Environment: ZPM_OLDER_THAN.")
+    selection.add_argument("--newer-than", type=duration, help="Maximum problem age since start, inclusive, e.g. 2h. Environment: ZPM_NEWER_THAN. Combine with --older-than for a relative age range.")
     selection.add_argument("--from", dest="date_from", type=iso_date, metavar="YYYY-MM-DD",
                    help="Problem start date on or after this UTC date (inclusive).")
     selection.add_argument("--to", dest="date_to", type=iso_date, metavar="YYYY-MM-DD",
@@ -2476,6 +2496,7 @@ def completion_candidates(previous: list[str], current: str) -> list[str]:
         "--severity": (*SEVERITIES, "not-classified", *(str(i) for i in range(len(SEVERITIES)))),
         "--duration": ("permanent", "0", "30m", "1h", "2h", "1d", "7d"),
         "--older-than": ("1h", "1d", "7d", "30d"),
+        "--newer-than": ("30m", "1h", "2h", "1d", "7d", "30d"),
         "--colour-theme": COLOUR_THEMES,
         "--sort-by": SORT_FIELDS,
         "--foreground": (*NAMED_COLOURS, "default"),
@@ -2784,6 +2805,7 @@ def apply_environment(p: argparse.ArgumentParser, a: argparse.Namespace):
         ("status", "ZPM_STATUS", nonempty, False),
         ("event_id", "ZPM_EVENT_ID", id_string, True),
         ("older_than", "ZPM_OLDER_THAN", duration, False),
+        ("newer_than", "ZPM_NEWER_THAN", duration, False),
         ("date_from", "ZPM_FROM", iso_date, False),
         ("date_to", "ZPM_TO", iso_date, False),
     ]
@@ -2802,7 +2824,7 @@ def apply_environment(p: argparse.ArgumentParser, a: argparse.Namespace):
             "enable-trigger": "enables matching disabled triggers",
         }[a.action]
         for dest, flag in (("status", "--status"), ("event_id", "--event-id"),
-                           ("older_than", "--older-than"), ("date_from", "--from"),
+                           ("older_than", "--older-than"), ("newer_than", "--newer-than"), ("date_from", "--from"),
                            ("date_to", "--to"), ("history_days", "--history-days"),
                            ("duration", "--duration"), ("message", "--message")):
             if getattr(a, dest) is None:
@@ -2881,11 +2903,11 @@ def apply_environment(p: argparse.ArgumentParser, a: argparse.Namespace):
         a.ignored_recovered_statuses = [status for status in a.status if status in RECOVERED_STATUSES]
         a.status = retained
     # Closed history is opt-in. If the user supplies start dates (from CLI
-    # or environment), the date bounds define history scope; do not silently
+    # or environment), or a maximum age, the start bounds define history scope; do not silently
     # apply an inherited recovery lookback. An explicit CLI --history-days is
     # still honored and intentionally intersects both time constraints.
     if (not a.demo and a.action == "list" and "closed" in (a.status or [])
-            and a.date_from is None and a.date_to is None and not a.event_id):
+            and a.date_from is None and a.date_to is None and a.newer_than is None and not a.event_id):
         scalar("history_days", ("ZPM_HISTORY_DAYS",), history_days)
 
     # An explicit choice in a mutually exclusive group replaces all defaults.
@@ -2926,6 +2948,8 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     apply_environment(p, a)
     if a.date_from is not None and a.date_to is not None and a.date_from > a.date_to:
         p.error("--from must be on or before --to.")
+    if a.older_than is not None and a.newer_than is not None and a.older_than > a.newer_than:
+        p.error("--older-than must be less than or equal to --newer-than (minimum age cannot exceed maximum age).")
     # Represent an inclusive end date by exclusive next-midnight. This avoids
     # off-by-one errors at 23:59:59 and local timezone/DST conversions.
     a.date_from_epoch = utc_midnight(a.date_from) if a.date_from is not None else None
@@ -2933,7 +2957,7 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     # Scope is explicit through selectors, --all or category cleanup; consent
     # alone is never permission to apply an unfiltered general operation.
     other_filters = any((a.host, a.problem, a.severity, a.event_id, a.trigger_id,
-                         a.older_than, a.date_from, a.date_to))
+                         a.older_than, a.newer_than, a.date_from, a.date_to))
     filters = other_filters or bool(a.status)
     # "any" (or an equivalent pattern/list) inherited from ZPM_STATUS
     # retains every open status after the read-only statuses are removed.
@@ -2943,7 +2967,7 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     # check, where even a redundant explicit selector is still a conflict.
     severity_narrows = bool(a.severity and set(a.severity) != set(range(len(SEVERITIES))))
     write_filters = severity_narrows or any((a.host, a.problem, a.event_id, a.trigger_id,
-                                             a.older_than, a.date_from, a.date_to)) or bool(
+                                             a.older_than, a.newer_than, a.date_from, a.date_to)) or bool(
                          a.status and set(a.status) != set(STATUSES) - RECOVERED_STATUSES)
     if a.timeout > 300:
         p.error("--timeout must not exceed 300 seconds.")
@@ -2978,10 +3002,10 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
     if a.history_days is not None and "closed" not in (a.status or []):
         p.error("--history-days requires --status closed (historical recoveries). Resolved uses the recent-recovery time window configured in Zabbix.")
     # The built-in 30-day lookback is a fallback for an otherwise unbounded
-    # closed listing. A start-date bound or explicit event ID replaces it.
+    # closed listing. A start-date bound, maximum age or explicit event ID replaces it.
     # Preserve the old harmless default for other operations.
     if a.history_days is None and not ("closed" in (a.status or []) and
-                                      (a.date_from is not None or a.date_to is not None or a.event_id)):
+                                      (a.date_from is not None or a.date_to is not None or a.newer_than is not None or a.event_id)):
         a.history_days = DEFAULT_HISTORY_DAYS
     a.interactive = False
     if a.action in READ_ACTIONS:
@@ -3071,6 +3095,8 @@ def new_report(a: argparse.Namespace) -> dict:
         report["date_range"] = {"from": a.date_from.isoformat() if a.date_from else None,
                                 "to": a.date_to.isoformat() if a.date_to else None,
                                 "timezone": "UTC", "inclusive": True}
+    if a.newer_than is not None or a.older_than is not None:
+        report["age_range"] = {"minimum_seconds": a.older_than, "maximum_seconds": a.newer_than, "inclusive": True}
     return report
 
 
@@ -3172,7 +3198,8 @@ def display_scope(a: argparse.Namespace, recent_period: int | None = None) -> li
         if a.event_id:
             history = "specified event IDs, regardless of recovery date"
         elif a.history_days is None:
-            history = "matching the start date range, regardless of recovery date"
+            history = ("matching the start-time filter, regardless of recovery date"
+                       if a.newer_than is not None else "matching the start date range, regardless of recovery date")
         else:
             days = a.history_days
             history = f"recovered in the last {days} {'day' if days == 1 else 'days'}"
@@ -3916,6 +3943,17 @@ def render(report: dict, as_json: bool, code: int, description_limit: int | None
         if "date_range" in report:
             dates = report["date_range"]
             print(painted("scope", f"Start date (UTC, inclusive): {dates['from'] or 'any'} to {dates['to'] or 'any'}"))
+            fixed_count += 1
+        if "age_range" in report:
+            age = report["age_range"]
+            minimum, maximum = age["minimum_seconds"], age["maximum_seconds"]
+            if minimum is not None and maximum is not None:
+                description = f"{format_recent_period(minimum)} to {format_recent_period(maximum)} (inclusive)"
+            elif minimum is not None:
+                description = f"At least {format_recent_period(minimum)}"
+            else:
+                description = f"At most {format_recent_period(maximum)}"
+            print(painted("scope", "Problem age (since start): " + description))
             fixed_count += 1
 
     rows = report[row_key]

@@ -65,6 +65,9 @@ Assert-Completion 'zpm --sort-by t' @('time-left')
 Assert-Completion 'zpm --sort-by=ho' @('--sort-by=host')
 Assert-Completion 'zpm --rev' @('--reverse')
 Assert-Completion 'zpm --no-rev' @('--no-reverse')
+Assert-Completion 'zpm --new' @('--newer-than')
+Assert-Completion 'zpm --newer-than 2' @('2h')
+Assert-Completion 'zpm --newer-than=30m' @('--newer-than=30m')
 Write-Output 'PowerShell completion integration tests passed.'
 
 

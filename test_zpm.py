@@ -1360,6 +1360,67 @@ class CliTests(IsolatedTest):
             zpm.interactive_help_pager(text,out,io.StringIO())
         self.assertTrue(out.getvalue().endswith("\x1b[0m\x1b[?25h\x1b[?1049l"))
 
+    def test_relative_age_boundaries_and_intersection(self):
+        f=FakeRpc()
+        # Freeze the clock so exact boundaries cannot flake across seconds.
+        for eid, timestamp in {"11":f.now-3600, "12":f.now-3601,
+                               "13":f.now-3599, "14":f.now, "15":0,
+                               "16":f.now+1, "17":f.now-60}.items():
+            f.problems[eid]["clock"]=str(timestamp)
+        with patch("zpm.time.time",return_value=f.now):
+            code,r,_=run(["--newer-than","1h"],f)
+            self.assertEqual(code,zpm.OK)
+            self.assertEqual({row["event_id"] for row in r["problems"]},{"11","13","14","17"})
+            self.assertEqual(r["age_range"],{"minimum_seconds":None,"maximum_seconds":3600,"inclusive":True})
+            _,r,_=run(["--older-than","1m","--newer-than","1h"],f)
+            self.assertEqual({row["event_id"] for row in r["problems"]},{"11","13","17"})
+            _,r,_=run(["--older-than","1h","--newer-than","1h"],f)
+            self.assertEqual({row["event_id"] for row in r["problems"]},{"11"})
+            day=zpm.timestamp_utc(f.now)[:10]
+            _,r,_=run(["--newer-than","1h","--from",day,"--to",day],f)
+            expected={eid for eid in ("11","13","14","17") if zpm.timestamp_utc(int(f.problems[eid]["clock"]))[:10]==day}
+            self.assertEqual({row["event_id"] for row in r["problems"]},expected)
+
+    def test_newer_than_revalidation_and_precedence(self):
+        f=FakeRpc()
+        f.problems["11"]["clock"]=str(f.now-60)
+        f.recheck=lambda rpc: rpc.problems["11"].update(clock=str(f.now-3601))
+        with patch("zpm.time.time",return_value=f.now):
+            code,r,_=run(["--close","--newer-than","1h","--yes"],f)
+        self.assertEqual(code,zpm.SKIPPED)
+        self.assertEqual(r["counts"]["skipped"],1)
+        self.assertFalse(f.writes)
+        with patch.dict(os.environ,{"ZPM_NEWER_THAN":"2h","ZPM_ALL":"0"}):
+            self.assertEqual(zpm.parse([]).newer_than,7200)
+            self.assertEqual(zpm.parse(["--newer-than","1h"]).newer_than,3600)
+            self.assertIsNone(zpm.parse(["--demo"]).newer_than)
+            self.assertIsNone(zpm.parse(["--all"]).newer_than)
+            self.assertIsNone(zpm.parse(["--list-disabled-triggers"]).newer_than)
+            self.assertEqual(zpm.parse(["--close","--dry-run"]).newer_than,7200)
+        with patch.dict(os.environ,{"ZPM_ALL":"1"}):
+            self.assertFalse(zpm.parse(["--newer-than","1h"]).all)
+        with patch.dict(os.environ,{"ZPM_NEWER_THAN":"bad"}):
+            self.assertEqual(zpm.parse(["--newer-than","1m"]).newer_than,60)
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                zpm.parse([])
+            self.assertIn("ZPM_NEWER_THAN",err.getvalue())
+
+    def test_newer_than_usage_errors_before_api(self):
+        for args in (["--newer-than","0"],["--newer-than","0d"],["--newer-than","invalid"],
+                     ["--newer-than","3651d"],["--newer-than","-1h"],
+                     ["--older-than","2h","--newer-than","1h"],["--all","--newer-than","1h"]):
+            with self.subTest(args=args),contextlib.redirect_stderr(io.StringIO()):
+                f=FakeRpc()
+                with self.assertRaises(SystemExit) as exc:
+                    zpm.main(args,rpc=f)
+                self.assertEqual(exc.exception.code,2)
+                self.assertFalse(f.calls)
+        self.assertEqual(zpm.completion_candidates([], "--new"),["--newer-than"])
+        self.assertEqual(zpm.completion_candidates(["--newer-than"],"2"),["2h"])
+        self.assertIn("--newer-than",zpm.parser().format_help())
+        self.assertIn("ZPM_NEWER_THAN",zpm.parser().format_help_all())
+        self.assertIn("--older-than 1h --newer-than 24h",zpm.parser().format_help_examples())
+
     def test_inclusive_date_range(self):
         f=FakeRpc()
         start=zpm.utc_midnight(zpm.iso_date("2026-11-01"))
@@ -1892,6 +1953,26 @@ class ClosedHistoryTests(IsolatedTest):
         self.assertEqual({row["event_id"] for row in r["problems"]},{"21"})
         code,r,_=run(["--status","closed","--older-than","90d","--problem","*disk*"],f)
         self.assertEqual({row["event_id"] for row in r["problems"]},{"21"})
+
+    def test_newer_than_bounds_closed_history_by_start(self):
+        f=self.history_fixture()
+        with patch("zpm.time.time",return_value=f.now),patch.dict(os.environ,{"ZPM_HISTORY_DAYS":"7"}):
+            code,r,_=run(["--status","closed","--newer-than","90d"],f)
+            self.assertEqual(code,zpm.OK)
+            self.assertEqual({row["event_id"] for row in r["problems"]},{"22","23"})
+            self.assertIsNone(r["closed_history"]["days"])
+            q=next(p for m,p in f.calls if m=="event.get" and "r_eventid" in p.get("output",[]))
+            self.assertEqual(q["time_from"],f.now-90*86400)
+            self.assertEqual(q["time_till"],f.now)
+            self.assertNotIn("problem_time_from",q)
+            _,r,_=run(["--status","closed","--newer-than","90d","--history-days","30"],f)
+            self.assertEqual({row["event_id"] for row in r["problems"]},{"23"})
+            self.assertEqual(r["closed_history"]["days"],30)
+            f.calls.clear()
+            _,r,_=run(["--status","closed","--older-than","30d","--newer-than","90d"],f)
+            self.assertEqual({row["event_id"] for row in r["problems"]},{"22"})
+            q=next(p for m,p in f.calls if m=="event.get" and "r_eventid" in p.get("output",[]))
+            self.assertEqual(q["time_till"],f.now-30*86400)
 
     def test_start_date_range_overrides_builtin_and_inherited_history_window(self):
         # Regression: event 22 was resolved 40 days ago, outside the previous
@@ -3677,7 +3758,7 @@ class TriggerManagementTests(unittest.TestCase):
                                                           {"ZPM_STATUS": "active,resolved"}))
         for action in ("--enable-trigger", "--disable-trigger", "--list-disabled-triggers"):
             for flag, value in [("--status", "disabled-trigger"), ("--status", "any"), ("--event-id", "12"),
-                                ("--older-than", "1d"), ("--from", "2026-01-01"), ("--to", "2026-01-02"),
+                                ("--older-than", "1d"), ("--newer-than", "1h"), ("--from", "2026-01-01"), ("--to", "2026-01-02"),
                                 ("--history-days", "30"), ("--duration", "1d"), ("--message", "note")]:
                 with self.subTest(action=action, flag=flag, value=value):
                     message = self.rejected([action, flag, value, "--dry-run"])

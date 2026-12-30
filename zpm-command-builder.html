@@ -161,7 +161,8 @@ details[open] > summary .details-error { display:none; }
                 <label class="field">Started on or after (UTC)<input id="from" type="date"></label>
                 <label class="field">Started on or before (UTC)<input id="to" type="date"></label>
                 <label class="field">Older than<input id="age" type="text" placeholder="e.g. 7d"></label>
-                <label class="field" id="history-field" hidden>Closed history (days)<input id="history" type="number" min="1" max="3650" placeholder="Default: 30"><span class="hint">Recovery lookback; leave blank to use normal date rules.</span></label>
+                <label class="field">Newer than<input id="newer-age" type="text" placeholder="e.g. 2h"></label>
+                <label class="field" id="history-field" hidden>Closed history (days)<input id="history" type="number" min="1" max="3650" placeholder="Default: 30"><span class="hint">Recovery lookback; start dates or Newer than override the default.</span></label>
               </div>
             </div>
           </div>
@@ -237,7 +238,7 @@ details[open] > summary .details-error { display:none; }
 <script id="builder-core">
 const ZPMBuilder = (() => {
   "use strict";
-  const VERSION = "1.0";
+  const VERSION = "1.0.1";
   const STATUSES = ["active","acknowledged","suppressed","disabled-trigger","disabled-host","disabled-item","unavailable","resolved","closed"];
   const SEVERITIES = ["Not classified","Information","Warning","Average","High","Disaster"];
   const ACTIONS = {
@@ -255,7 +256,7 @@ const ZPMBuilder = (() => {
   };
   const defaults = () => ({
     operation:"list", demo:false, forceLive:false, all:false, host:"", problem:"", matching:"", statuses:[], severities:[],
-    ids:"", from:"", to:"", age:"", history:"", consent:"preview", ack:false, duration:"",
+    ids:"", from:"", to:"", age:"", newerAge:"", history:"", consent:"preview", ack:false, duration:"",
     maxActions:"", message:"", sort:"", direction:"", format:"", description:"", length:"",
     pager:"", colour:"", theme:"", colourMap:"", url:"", tokenFile:"", ca:"", tls:"", timeout:"",
     shell:"powershell", launcher:"zpm"
@@ -279,7 +280,7 @@ const ZPMBuilder = (() => {
   }
   const statusOptions = op => triggerAction(op) || intrinsic(op) ? [] : op === "list" ? STATUSES : STATUSES.slice(0,7);
   // Keep the domain transition testable independently of browser events.
-  const domainChangeFields = (previous,next) => triggerAction(previous)===triggerAction(next)?[]:["ids","problem","from","to","age","history"];
+  const domainChangeFields = (previous,next) => triggerAction(previous)===triggerAction(next)?[]:["ids","problem","from","to","age","newerAge","history"];
   const sortOptions = op => triggerAction(op) ? ["host","severity","problem","status"] : ["date","host","severity","problem","status","time-left"];
   const nonempty = s => typeof s === "string" && s.trim() !== "";
   const value = s => String(s || "").trim();
@@ -320,7 +321,7 @@ const ZPMBuilder = (() => {
       if (x.field === "length" && !usesDescription(format)) continue;
       issue(x.field,x.message);
     }
-    const fieldFor = flag => ({"--event-id":"ids","--trigger-id":"ids","--older-than":"age",
+    const fieldFor = flag => ({"--event-id":"ids","--trigger-id":"ids","--older-than":"age","--newer-than":"newer-age",
       "--history-days":"history","--description-length":"length"})[flag] || flag.slice(2);
     const add = (flag,v) => {
       if (v === undefined) { args.push(flag); return; }
@@ -398,6 +399,13 @@ const ZPMBuilder = (() => {
           if (!(durationSeconds(s.age)>0 && durationSeconds(s.age)<=3650*86400)) issue("age","Minimum age must be a positive duration such as 7d (maximum 3650 days).");
           else { add("--older-than",s.age); selected.push("Older than "+value(s.age)); }
         }
+        if (nonempty(s.newerAge)) {
+          if (!(durationSeconds(s.newerAge)>0 && durationSeconds(s.newerAge)<=3650*86400)) issue("newer-age","Maximum age must be a positive duration such as 2h (maximum 3650 days).");
+          else { add("--newer-than",s.newerAge); selected.push("Newer than "+value(s.newerAge)); }
+        }
+        if (nonempty(s.age) && nonempty(s.newerAge) && durationSeconds(s.age)>durationSeconds(s.newerAge)) {
+          issue("newer-age","Maximum age must be at least as large as minimum age.");
+        }
         if (op==="list" && statuses.includes("closed")) number("--history-days",s.history,1,3650,"Closed history");
       }
       // All seven open statuses or all six severities do not narrow scope.
@@ -405,7 +413,7 @@ const ZPMBuilder = (() => {
       const statusNarrows = !intrinsic(op) && statuses.length>0 && statuses.length<7;
       const severityNarrows = sev.length>0 && sev.length<SEVERITIES.length;
       const narrowed = nonempty(s.host)||nonempty(s.problem)||nonempty(s.ids)||severityNarrows||
-        statusNarrows||(!trigger&&(nonempty(s.from)||nonempty(s.to)||nonempty(s.age)));
+        statusNarrows||(!trigger&&(nonempty(s.from)||nonempty(s.to)||nonempty(s.age)||nonempty(s.newerAge)));
       if (writing && !cleanup(op) && !narrowed) {
         const broad = [!intrinsic(op)&&statuses.length===7?"all open statuses":"",sev.length===SEVERITIES.length?"all severities":""].filter(Boolean);
         const instruction = broad.length ? "Selecting "+broad.join(" and ")+" does not narrow the selection. Choose a narrower filter" : "Choose at least one narrowing filter";
@@ -469,7 +477,7 @@ const ZPMBuilder = (() => {
   const B=ZPMBuilder, $=id=>document.getElementById(id);
   const form=$("builder");
   let shell="powershell", lastOperation="list";
-  const fields={operation:"operation",demo:"demo",forceLive:"force-live",all:"all",host:"host",problem:"problem",matching:"matching",ids:"ids",from:"from",to:"to",age:"age",history:"history",consent:"consent",ack:"ack",duration:"duration",maxActions:"max-actions",message:"message",sort:"sort",direction:"direction",format:"format",description:"description",length:"length",pager:"pager",colour:"colour",theme:"theme",colourMap:"colour-map",url:"url",tokenFile:"token-file",ca:"ca",tls:"tls",timeout:"timeout",launcher:"launcher"};
+  const fields={operation:"operation",demo:"demo",forceLive:"force-live",all:"all",host:"host",problem:"problem",matching:"matching",ids:"ids",from:"from",to:"to",age:"age",newerAge:"newer-age",history:"history",consent:"consent",ack:"ack",duration:"duration",maxActions:"max-actions",message:"message",sort:"sort",direction:"direction",format:"format",description:"description",length:"length",pager:"pager",colour:"colour",theme:"theme",colourMap:"colour-map",url:"url",tokenFile:"token-file",ca:"ca",tls:"tls",timeout:"timeout",launcher:"launcher"};
   const statusLabels={"active":"Active","acknowledged":"Acknowledged","suppressed":"Suppressed","disabled-trigger":"Disabled trigger","disabled-host":"Disabled host","disabled-item":"Disabled item","unavailable":"Unavailable","resolved":"Recently resolved","closed":"Closed history"};
   const colours=["#8e98ab","#689cce","#d5ae39","#df8b38","#df4643","#a92132"];
   function makeCheck(parent,name,value,label,dot) {
@@ -577,7 +585,7 @@ const ZPMBuilder = (() => {
     $("all-label").textContent=B.allLabel(op,s.demo);
     $("scope-hint").textContent=s.demo?"Demo ignores saved selection filters. Only the filters you enter here are applied.":write||s.forceLive?"Blank filters inherit your existing ZPM environment settings unless the operation defines that filter.":"In live mode, blank filters inherit your existing ZPM environment settings. Demo ignores saved selection filters.";
     $("all-hint").textContent=op==="list"?(s.demo?"Includes all sample statuses, including historical recoveries.":"Clears inherited filters. For live historical problems, select Any status instead."):op==="list-disabled-triggers"?"Clears inherited filters; the listing still includes disabled triggers only.":"Clears inherited filters. Only use this when you really mean all.";
-    $("all-note").textContent=trigger?"All scope selected. Host, trigger name, severity and ID filters will not be added.":"All scope selected. Host, description, status, severity, ID and date filters will not be added.";
+    $("all-note").textContent=trigger?"All scope selected. Host, trigger name, severity and ID filters will not be added.":"All scope selected. Host, description, status, severity, ID, age and date filters will not be added.";
     show("all-note",s.all);show("filters",!s.all);
     $("problem-label").textContent=trigger?"Trigger name":"Problem description";
     $("ids-label").textContent=trigger?"Trigger IDs (optional)":"Event IDs (optional)";

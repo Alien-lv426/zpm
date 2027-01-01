@@ -110,9 +110,12 @@ exit $LASTEXITCODE
         self.check_missing_program()
 
     def test_installed_launcher_completion(self):
+        # PowerShell can prepend its own directory to PATH at startup.
+        # Source completion from the known installation directory instead.
+        env = dict(self.env, LAUNCHER_TEST_INSTALL_DIR=str(self.install))
         script = r"""
 $ErrorActionPreference = 'Stop'
-. (Join-Path ($env:PATH -split ';')[0] 'zpm-completion.ps1')
+. (Join-Path $env:LAUNCHER_TEST_INSTALL_DIR 'zpm-completion.ps1')
 $global:LASTEXITCODE = 42
 foreach ($command in @('zpm', 'zpm.ps1')) {
     $line = "$command --new"
@@ -126,7 +129,7 @@ exit 0
 """
         result = subprocess.run(
             [POWERSHELL, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-            cwd=self.cwd, env=self.env, encoding="utf-8",
+            cwd=self.cwd, env=env, encoding="utf-8",
             capture_output=True, timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -84,7 +84,7 @@ from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_ope
 # Disabled triggers, hosts and items have distinct cleanup operations to
 # keep ordinary close commands away from disabled monitoring configuration.
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 SEVERITIES = ("Not classified", "Information", "Warning", "Average", "High", "Disaster")
 # The built-in label palettes colour text only. Optional individual label
 # backgrounds and the report-wide base are handled separately. Adapt ZPM's established

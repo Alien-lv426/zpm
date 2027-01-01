@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: '24'
       - name: Python and command-builder regression tests
-        run: python -m unittest -v test_zpm test_command_builder
+        run: python -m unittest -v test_zpm test_command_builder test_launchers
       - name: Bash completion
         if: runner.os == 'Linux'
         shell: bash

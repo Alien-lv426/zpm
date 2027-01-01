@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.2 — ready-to-use launchers
+
+- Include zpm.ps1 for PowerShell and zpm for Bash. Keep the launcher alongside
+  zpm.py; installation only requires a directory on PATH.
+- Preserve native arguments and exit status. Add launcher regression tests
+  and update setup and tab-completion instructions.
+
 ## v1.0.1 — relative age filter correction
 
 - Add --newer-than (ZPM_NEWER_THAN) as the inclusive maximum age counterpart

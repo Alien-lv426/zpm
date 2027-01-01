@@ -1,4 +1,4 @@
-# ZPM CLI — full reference (v1.0.1)
+# ZPM CLI — full reference (v1.0.2)
 
 A standalone command-line utility for managing Zabbix
 trigger problems and host trigger definitions. It connects directly to the Zabbix JSON-RPC API; no
@@ -26,27 +26,46 @@ Linux ARM64 where Python is available.
 
 ## Install
 
-Extract the archive. It contains a single runnable program, zpm.py,
-this README, the offline command builder and colour picker, shell completion
-helpers, and offline regression tests (test_zpm.py).
+Extract the archive. ZPM itself is zpm.py. The release includes two small
+launchers, the offline command builder and colour picker, shell completion,
+documentation and offline regression tests.
 
 Linux or Raspberry Pi:
 
-    python3 zpm.py --help
+    bash ./zpm --help
 
 To install under the command name zpm for your user account:
 
     mkdir -p "$HOME/.local/bin"
-    install -m 0755 zpm.py "$HOME/.local/bin/zpm"
+    install -m 0755 zpm "$HOME/.local/bin/zpm"
+    install -m 0644 zpm.py "$HOME/.local/bin/zpm.py"
+    cp zpm-completion.bash "$HOME/.local/bin/"
+    export PATH="$HOME/.local/bin:$PATH"
 
-Ensure that "$HOME/.local/bin" is in PATH. The examples below use zpm.
-Without installation, substitute python3 zpm.py.
+Ensure that "$HOME/.local/bin" is in PATH. Keep the launcher beside zpm.py.
+It calls python3 and preserves arguments and exit status. Without installation,
+use bash ./zpm or python3 zpm.py. The old direct executable installation of
+zpm.py as zpm remains supported.
 
-Windows, using PowerShell:
+Windows, using PowerShell 7 (7.3 or later recommended):
 
-    py -3 .\zpm.py --help
+    .\zpm.ps1 --help
 
-In the examples below substitute py -3 .\zpm.py for zpm on Windows.
+Copy zpm.ps1, zpm.py and optionally zpm-completion.ps1 into a directory on
+your PATH. For example:
+
+    $dir = 'C:\Tools\zpm'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Copy-Item .\zpm.ps1, .\zpm.py, .\zpm-completion.ps1 $dir
+    $env:PATH = "$dir;$env:PATH"
+    zpm --version
+
+Add the directory to your user PATH to make this permanent. The wrapper uses
+python, then py -3, then python3, and forwards all arguments and the exit code.
+It requires Python 3.10 or later. An existing zpm profile function or direct
+invocation with py -3 .\zpm.py is still supported. Do not dot-source a launcher:
+invoke it as a command. Review any downloaded script before unblocking it
+or modifying your PowerShell execution policy.
 
 ## Help
 
@@ -164,14 +183,14 @@ execute the unfinished command. No Python packages or shell modules needed.
 
 ### PowerShell (Windows)
 
-Copy zpm.py and zpm-completion.ps1 to the directory you use for ZPM.
-Keep your existing zpm function or executable wrapper.
+Copy zpm.py, zpm.ps1 and zpm-completion.ps1 into your ZPM directory on PATH,
+or keep your existing zpm function or executable wrapper.
 For example, if the files are in C:\Tools\zpm:
 
     . "C:\Tools\zpm\zpm-completion.ps1"
 
-Add that same line to your PowerShell profile, after the definition of your
-zpm function, to enable completion in new sessions. Reload the profile with
+Add that same line to your PowerShell profile to enable completion in new
+sessions (after defining a custom zpm function, if you use one). Reload with
 `. $PROFILE` if desired. Type the beginning of a switch or known value, then
 press Tab (or Ctrl+Space to display the menu, with the usual PSReadLine
 bindings).
@@ -1681,11 +1700,11 @@ server and regression cases. Its tests never issue real Zabbix API requests.
 See the [changelog](../CHANGELOG.md) for version history.
 
     zpm --version
-    python3 test_zpm.py
+    python3 -m unittest -v test_zpm test_command_builder test_launchers
 
 On Windows:
 
-    py -3 .\test_zpm.py
+    py -3 -m unittest -v test_zpm test_command_builder test_launchers
 
 The included offline tests cover safe selection, action eligibility,
 timed/permanent suppression, disabled triggers/hosts/items, read-only and dry-run

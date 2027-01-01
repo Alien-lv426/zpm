@@ -2,19 +2,21 @@
 
 A fast, standalone command-line utility for listing and managing Zabbix problems and trigger definitions. Built for administrators who want to work from a terminal, automate repetitive tasks, or avoid opening the Zabbix web interface for everyday problem management.
 
-**Version 1.0.1 — maintenance update.** Python 3.10 or later; standard library only. No pip dependencies, web server or Docker required. Runs on Windows and Linux.
+**Version 1.0.2 — ready-to-use launchers.** Python 3.10 or later; standard library only. No pip dependencies, web server or Docker required. Runs on Windows and Linux.
 
 ## Try it without connecting to Zabbix
 
 Download this repository and open a terminal in its directory.
 
-Linux:
+Linux / Bash:
 
-    python3 zpm.py --demo
+    bash ./zpm --demo
 
-Windows:
+Windows / PowerShell:
 
-    py -3 .\zpm.py --demo
+    .\zpm.ps1 --demo
+
+Alternatively, run zpm.py directly with Python 3 (python3 on Linux).
 
 Demo mode uses simulated problems, covers every severity and status, and never contacts Zabbix. Try the filters, output formats and colour settings before supplying credentials.
 
@@ -42,13 +44,13 @@ Environment variables are a convenient way to avoid typing these on every invoca
 
     $env:ZPM_URL = 'https://zabbix.example.test/api_jsonrpc.php'
     $env:ZPM_TOKEN_FILE = 'C:\Private\zabbix-token.txt'
-    py -3 .\zpm.py
+    .\zpm.ps1
 
 **Bash:**
 
     export ZPM_URL='https://zabbix.example.test/api_jsonrpc.php'
     export ZPM_TOKEN_FILE="$HOME/.config/zpm/token"
-    python3 zpm.py
+    bash ./zpm
 
 Strict TLS certificate verification is the default. See the [full reference](docs/REFERENCE.md) for private CA configuration and legacy CA compatibility.
 
@@ -56,21 +58,34 @@ With no filters configured, ZPM lists active and recently resolved problems. The
 
 ## Make `zpm` available from any directory
 
-**Windows / PowerShell:** copy the files to a directory of your choice, then add a function to your PowerShell profile (adapt the path):
+**Windows / PowerShell 7 (7.3 or later recommended):** copy the launcher and
+Python script into a directory already on your PATH, or use a directory of your choice:
 
-    function zpm { py -3 'C:\Tools\zpm\zpm.py' @args }
+    $dir = 'C:\Tools\zpm'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Copy-Item .\zpm.py, .\zpm.ps1, .\zpm-completion.ps1 $dir
+    $env:PATH = "$dir;$env:PATH"
+    zpm --version
 
-Reload your profile:
-
-    . $PROFILE
+The PATH setting shown lasts for the current session; add the directory to
+your user PATH to make it permanent. No PowerShell profile function is required.
+Keep zpm.ps1 beside zpm.py. Existing zpm functions and direct Python invocations
+continue to work. Python must be available as python, py or python3 on PATH.
+If PowerShell blocks a downloaded script, review the file and your execution
+policy before running it.
 
 **Linux / Bash:**
 
     mkdir -p "$HOME/.local/bin"
-    install -m 755 zpm.py "$HOME/.local/bin/zpm"
+    install -m 755 zpm "$HOME/.local/bin/zpm"
+    install -m 644 zpm.py "$HOME/.local/bin/zpm.py"
     cp zpm-completion.bash "$HOME/.local/bin/"
+    export PATH="$HOME/.local/bin:$PATH"
+    zpm --version
 
-Make sure "$HOME/.local/bin" is on your PATH.
+The PATH setting shown lasts for the current session; add it to your Bash profile to make it permanent. Keep zpm and zpm.py together.
+The Bash launcher uses python3. Direct invocation with python3 zpm.py or an
+executable copy of zpm.py named zpm still works.
 
 ## Examples
 
@@ -135,7 +150,7 @@ Start with the short help. There is no need to learn every option.
 
 All tests use simulated data or a mocked API; none requires a live Zabbix connection.
 
-    python -m unittest -v test_zpm test_command_builder
+    python -m unittest -v test_zpm test_command_builder test_launchers
 
 Node.js is needed for the command-builder JavaScript tests. Bash and PowerShell completion tests can also be run in the corresponding shells:
 

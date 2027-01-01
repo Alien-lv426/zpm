@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# ZPM Bash launcher. Keep this executable alongside zpm.py.
+# Resolve the script relative to the launcher, not to the current directory.
+script_dir=$(cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+if [[ ! -f "$script_dir/zpm.py" ]]; then
+    printf 'ZPM: zpm.py was not found beside the zpm launcher (%s).\n' "$script_dir" >&2
+    exit 1
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+    printf 'ZPM: Python 3.10 or later is required. Install python3 and make it available on PATH.\n' >&2
+    exit 127
+fi
+# exec preserves Python's exit status and signal handling; "$@" preserves
+# each original argument, including whitespace, quotes and wildcard patterns.
+exec python3 "$script_dir/zpm.py" "$@"

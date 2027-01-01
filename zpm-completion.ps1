@@ -1,8 +1,8 @@
 # Zabbix Problem Manager CLI: PowerShell tab completion.
-# Dot-source this file AFTER defining the zpm wrapper in your profile.
+# Dot-source this file after installing zpm on PATH (or defining an existing zpm function).
 # Requires ZPM v0.28 or later. No modules or Zabbix access are needed.
 
-Register-ArgumentCompleter -Native -CommandName zpm,zpm.py -ScriptBlock {
+Register-ArgumentCompleter -Native -CommandName zpm,zpm.ps1,zpm.py -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
     # Collect tokens before the word being edited. PowerShell represents

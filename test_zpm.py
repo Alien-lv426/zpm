@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline regression tests. No credentials or actual Zabbix requests."""
 import contextlib
+from copy import deepcopy
 import csv
 import io
 import json
@@ -1257,6 +1258,7 @@ class CliTests(IsolatedTest):
         self.assertEqual(short,texts["--help"])
         self.assertEqual(short,zpm.parser().format_help())
         self.assertEqual(full,zpm.parser().format_help_all())
+        self.assertNotRegex(full, r"\x1b\[[0-9;]*m")
         self.assertLessEqual(len(short.splitlines()),45)
         self.assertLess(len(short),len(full)//3)
         for flag in ("--list","--close","--suppress","--dry-run","--yes","--host","--problem","--status","--severity","--demo","--help-all","--help-examples"):
@@ -1264,7 +1266,7 @@ class CliTests(IsolatedTest):
         for advanced in ("--colour-map","--no-relaxed-ca","--max-actions","--description-length","--no-pager","--close-disabled-triggers"):
             self.assertNotIn(advanced,short)
             self.assertIn(advanced,full)
-        for flag in ("--list-disabled-triggers", "--disable-trigger", "--enable-trigger", "--trigger-id"):
+        for flag in ("--list-disabled-triggers", "--disable-trigger", "--enable-trigger", "--enable-disabled-trigger", "--trigger-id"):
             self.assertIn(flag, short)
             self.assertIn(flag, full)
             self.assertIn(flag, examples)
@@ -3547,6 +3549,23 @@ class DemoTests(IsolatedTest):
 
 
 class TransportTests(IsolatedTest):
+    def test_api_version_probe_does_not_send_token(self):
+        sent = []
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+            def read(self, n): return b'{"jsonrpc":"2.0","id":1,"result":"8.0.1"}'
+        class Opener:
+            def open(self, request, timeout):
+                sent.append(request)
+                return Response()
+        with patch("zpm.build_opener", return_value=Opener()):
+            rpc = zpm.Rpc("https://zabbix.example/api_jsonrpc.php", "token-secret", None, 17)
+            self.assertEqual(rpc.call("apiinfo.version", []), "8.0.1")
+            self.assertIsNone(sent[0].get_header("Authorization"))
+            self.assertEqual(json.loads(sent[0].data)["params"], [])
+
     def test_token_bearer_and_no_redirect(self):
         sent = []
         class Response:
@@ -3671,9 +3690,13 @@ class TriggerRpc(zpm.DemoRpc):
         self.before_read = None
         self.update_response = None
         self.ignore_update = False
+        self.api_version = "8.0.1"
+        self.ignore_tags = False
 
     def call(self, method, params):
         self.calls.append((method, params.copy()))
+        if method == "apiinfo.version":
+            return self.api_version
         if method == "trigger.get":
             if self.before_read:
                 self.before_read(self, params)
@@ -3684,6 +3707,8 @@ class TriggerRpc(zpm.DemoRpc):
         if method == "trigger.update":
             if self.ignore_update:
                 return {"triggerids": [params["triggerid"]]}
+            if self.ignore_tags:
+                params = {k: v for k, v in params.items() if k != "tags"}
             result = super().call(method, params)
             return self.update_response if self.update_response is not None else result
         raise AssertionError(f"Trigger actions must not call {method}")
@@ -3756,7 +3781,7 @@ class TriggerManagementTests(unittest.TestCase):
             self.assertIsNone(a.trigger_id)
         self.assertIn("No trigger filters", self.rejected(["--disable-trigger", "--dry-run"],
                                                           {"ZPM_STATUS": "active,resolved"}))
-        for action in ("--enable-trigger", "--disable-trigger", "--list-disabled-triggers"):
+        for action in ("--enable-trigger", "--enable-disabled-trigger", "--disable-trigger", "--list-disabled-triggers"):
             for flag, value in [("--status", "disabled-trigger"), ("--status", "any"), ("--event-id", "12"),
                                 ("--older-than", "1d"), ("--newer-than", "1h"), ("--from", "2026-01-01"), ("--to", "2026-01-02"),
                                 ("--history-days", "30"), ("--duration", "1d"), ("--message", "note")]:
@@ -3793,19 +3818,20 @@ class TriggerManagementTests(unittest.TestCase):
         self.assertEqual(code, zpm.OK)
         self.assertEqual(report["matched"], 1)
         self.assertEqual(report["counts"]["planned"], 1)
-        self.assertIs(rpc.calls[0][1]["editable"], True)
+        self.assertIs(rpc.calls[1][1]["editable"], True)
         self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
         code, report, rpc, _ = self.invoke(["--enable-trigger", "--all", "--max-actions", "1", "--yes"])
         self.assertEqual(code, zpm.LIMIT_EXCEEDED)
         self.assertTrue(report["limit_exceeded"])
         self.assertEqual(report["counts"]["not_attempted"], 2)
-        self.assertEqual(len(rpc.calls), 1)
+        self.assertEqual(len(rpc.calls), 2)
         code, report, rpc, _ = self.invoke(["--disable-trigger", "--trigger-id", "96000001", "--yes"])
         self.assertEqual(code, zpm.OK)
         self.assertEqual(report["counts"]["confirmed"], 1)
         self.assertEqual(report["triggers"][0]["status"], "disabled")
-        self.assertEqual([m for m, _ in rpc.calls], ["trigger.get", "trigger.get", "trigger.update", "trigger.get"])
-        self.assertEqual(rpc.calls[2][1], {"triggerid": "96000001", "status": 1})
+        self.assertEqual([m for m, _ in rpc.calls], ["apiinfo.version", "trigger.get", "trigger.get", "trigger.update", "trigger.get"])
+        self.assertEqual(rpc.calls[3][1], {"triggerid": "96000001", "status": 1,
+                                          "tags": [{"tag": "disabled-by", "value": "zpm"}]})
         code, report, rpc, _ = self.invoke(["--enable-trigger", "--trigger-id", "96000001", "--yes"], rpc)
         self.assertEqual(code, zpm.OK)
         self.assertEqual(report["triggers"][0]["status"], "enabled")
@@ -3815,16 +3841,124 @@ class TriggerManagementTests(unittest.TestCase):
         code, report, rpc, _ = self.invoke(["--enable-trigger", "--trigger-id", "96000001", "--yes"])
         self.assertEqual(code, zpm.SKIPPED)
         self.assertEqual(report["unmatched_trigger_ids"], ["96000001"])
-        self.assertEqual(len(rpc.calls), 1)
+        self.assertEqual(len(rpc.calls), 2)
         rpc = TriggerRpc()
         def recheck(client, params):
-            if len(client.calls) == 2:
+            if len(client.calls) == 3:
                 client.triggers["96000008"]["description"] = "Different trigger"
         rpc.before_read = recheck
         code, report, rpc, _ = self.invoke(["--enable-trigger", "--trigger-id", "96000008", "--yes"], rpc)
         self.assertEqual(code, zpm.SKIPPED)
         self.assertEqual(report["counts"]["skipped"], 1)
         self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
+
+    def test_zpm_tag_round_trip_preserves_manual_and_automatic_tags(self):
+        rpc = TriggerRpc()
+        tid = "96000001"
+        manual = {"tag": "purpose", "value": "monitoring", "automatic": "0"}
+        rpc.triggers[tid]["tags"].append(manual)
+        before = deepcopy(rpc.triggers[tid]["tags"])
+        code, report, _, _ = self.invoke(["--disable-trigger", "--trigger-id", tid, "--yes"], rpc)
+        self.assertEqual(code, zpm.OK)
+        self.assertTrue(report["triggers"][0]["disabled_by_zpm"])
+        marker = {"tag": "disabled-by", "value": "zpm", "automatic": "0"}
+        self.assertCountEqual(rpc.triggers[tid]["tags"], before + [marker])
+        update = next(p for m, p in rpc.calls if m == "trigger.update")
+        self.assertCountEqual(update["tags"], [{"tag": "purpose", "value": "monitoring"},
+                                               {"tag": "disabled-by", "value": "zpm"}])
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--dry-run"], rpc)
+        self.assertEqual(code, zpm.OK)
+        self.assertEqual({row["trigger_id"] for row in report["triggers"]}, {tid, "96000008"})
+        self.assertEqual(rpc.triggers[tid]["status"], "1")
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--host", "demo-web01", "--yes"], rpc)
+        self.assertEqual(code, zpm.OK)
+        self.assertEqual(report["matched"], 1)
+        self.assertFalse(report["triggers"][0]["disabled_by_zpm"])
+        self.assertCountEqual(rpc.triggers[tid]["tags"], before)
+        self.assertEqual(rpc.triggers[tid]["status"], "0")
+        self.assertEqual(rpc.triggers["96000014"]["status"], "1")
+        self.assertEqual(rpc.triggers["96000008"]["status"], "1")
+        code, report, _, _ = self.invoke(["--enable-trigger", "--trigger-id", "96000008", "--yes"], rpc)
+        self.assertEqual(code, zpm.OK)
+        self.assertFalse(report["triggers"][0]["disabled_by_zpm"])
+        self.assertNotIn(marker, rpc.triggers["96000008"]["tags"])
+
+    def test_tagged_enable_intrinsic_scope_and_filter_precedence(self):
+        rpc = TriggerRpc()
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--dry-run"], rpc,
+                                         {"ZPM_STATUS": "resolved", "ZPM_HOST": "demo-backup"})
+        self.assertEqual(code, zpm.OK)
+        self.assertEqual([r["trigger_id"] for r in report["triggers"]], ["96000008"])
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--trigger-id", "96000014", "--yes"], rpc)
+        self.assertEqual(code, zpm.SKIPPED)
+        self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
+        rpc.triggers["96000014"]["tags"].append({"tag": "disabled-by", "value": "zpm", "automatic": "0"})
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--max-actions", "1", "--yes"], rpc)
+        self.assertEqual(code, zpm.LIMIT_EXCEEDED)
+        self.assertEqual(report["matched"], 2)
+        self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
+        with patch.dict(os.environ, {"ZPM_ENABLE_DISABLED_TRIGGER": "1", "ZPM_DRY_RUN": "1"}, clear=True):
+            self.assertEqual(zpm.parse([]).action, zpm.ENABLE_ZPM_DISABLED)
+        code, report, external, _ = self.invoke(["--demo", "--enable-disabled-trigger", "--yes"])
+        self.assertEqual(code, zpm.OK)
+        self.assertEqual(report["counts"]["confirmed"], 1)
+        self.assertEqual(external.calls, [])
+
+    def test_automatic_marker_does_not_authorize_enable_or_overwriting(self):
+        rpc = TriggerRpc()
+        auto_marker = {"tag": "disabled-by", "value": "zpm", "automatic": "1"}
+        rpc.triggers["96000014"]["tags"].append(auto_marker)
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--yes"], rpc)
+        self.assertEqual(code, zpm.OK)
+        self.assertEqual([r["trigger_id"] for r in report["triggers"]], ["96000008"])
+        self.assertEqual(rpc.triggers["96000014"]["status"], "1")
+        rpc = TriggerRpc()
+        rpc.triggers["96000001"]["tags"].append(auto_marker)
+        code, report, _, _ = self.invoke(["--disable-trigger", "--trigger-id", "96000001", "--yes"], rpc)
+        self.assertEqual(code, zpm.API_FAILURE)
+        self.assertIn("conflicts", report["error"])
+        self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
+
+    def test_tag_changes_and_incomplete_metadata_fail_closed(self):
+        rpc = TriggerRpc()
+        def recheck(client, params):
+            if len(client.calls) == 3:
+                client.triggers["96000008"]["tags"] = []
+        rpc.before_read = recheck
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--yes"], rpc)
+        self.assertEqual(code, zpm.SKIPPED)
+        self.assertEqual(report["counts"]["skipped"], 1)
+        self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
+        rpc = TriggerRpc()
+        del rpc.triggers["96000008"]["tags"]
+        code, report, _, _ = self.invoke(["--enable-disabled-trigger", "--yes"], rpc)
+        self.assertEqual(code, zpm.API_FAILURE)
+        self.assertIn("tags", report["error"])
+        self.assertFalse(any(m == "trigger.update" for m, _ in rpc.calls))
+
+    def test_missing_tag_readback_stops_remaining_trigger_writes(self):
+        rpc = TriggerRpc()
+        rpc.ignore_tags = True
+        code, report, _, _ = self.invoke(["--disable-trigger", "--all", "--yes"], rpc)
+        self.assertEqual(code, zpm.API_FAILURE)
+        self.assertEqual(report["counts"]["unconfirmed"], 1)
+        self.assertGreater(report["counts"]["not_attempted"], 0)
+        self.assertEqual(sum(m == "trigger.update" for m, _ in rpc.calls), 1)
+
+    def test_tagged_operations_require_zabbix_8_but_legacy_enable_works(self):
+        for action in ("--disable-trigger", "--enable-disabled-trigger"):
+            rpc = TriggerRpc()
+            rpc.api_version = "7.4.0"
+            code, report, _, _ = self.invoke([action, "--all", "--yes"], rpc)
+            self.assertEqual(code, zpm.API_FAILURE)
+            self.assertIn("requires Zabbix 8.0", report["error"])
+            self.assertEqual(rpc.calls, [("apiinfo.version", [])])
+        rpc = TriggerRpc()
+        rpc.api_version = "7.4.0"
+        code, report, _, _ = self.invoke(["--enable-trigger", "--trigger-id", "96000014", "--yes"], rpc)
+        self.assertEqual(code, zpm.OK)
+        self.assertEqual(next(p for m, p in rpc.calls if m == "trigger.update"),
+                         {"triggerid": "96000014", "status": 0})
 
     def test_unconfirmed_write_and_readback_stop_batch(self):
         for mode in ("bad response", "no state change"):
@@ -3865,8 +3999,11 @@ class TriggerManagementTests(unittest.TestCase):
         self.assertEqual(report["counts"]["confirmed"], 1)
         self.assertEqual(external.calls, [])
         for prefix, expected in [("--list-d", "--list-disabled-triggers"), ("--disable", "--disable-trigger"),
-                                 ("--enable", "--enable-trigger"), ("--trigger", "--trigger-id")]:
+                                 ("--enable-t", "--enable-trigger"), ("--enable-d", "--enable-disabled-trigger"),
+                                 ("--trigger", "--trigger-id")]:
             self.assertEqual(zpm.completion_candidates([], prefix), [expected])
+        self.assertEqual(zpm.completion_candidates([], "--enable"),
+                         ["--enable-disabled-trigger", "--enable-trigger"])
 
     def test_interactive_confirmation_previews_fixed_trigger_plan(self):
         rpc = TriggerRpc()

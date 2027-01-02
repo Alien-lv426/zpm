@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1.0 - reversible trigger disabling
+
+- On Zabbix 8+, --disable-trigger adds the native manual tag disabled-by=zpm
+  while disabling an enabled trigger. Existing manual and discovery tags
+  are preserved and the new status and marker are verified.
+- --enable-disabled-trigger re-enables only disabled triggers carrying that
+  manual tag, removes it on success, and accepts normal trigger filters.
+  The ordinary enable action also removes ZPM's marker when present.
+- Add offline demo coverage, safety tests, help, completion and command
+  builder support. Older servers continue to support the original problem
+  operations and ordinary trigger enabling; tagged operations require 8+.
+- Correct the PowerShell launcher completion test's installation path.
+- Keep help formatting consistent with Python 3.14's new argparse colour support.
+
 ## v1.0.2 — ready-to-use launchers
 
 - Include zpm.ps1 for PowerShell and zpm for Bash. Keep the launcher alongside

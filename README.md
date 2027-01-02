@@ -2,7 +2,7 @@
 
 A fast, standalone command-line utility for listing and managing Zabbix problems and trigger definitions. Built for administrators who want to work from a terminal, automate repetitive tasks, or avoid opening the Zabbix web interface for everyday problem management.
 
-**Version 1.0.2 — ready-to-use launchers.** Python 3.10 or later; standard library only. No pip dependencies, web server or Docker required. Runs on Windows and Linux.
+**Version 1.1.0 - reversible trigger disabling.** Python 3.10 or later; standard library only. No pip dependencies, web server or Docker required. Runs on Windows and Linux.
 
 ## Try it without connecting to Zabbix
 
@@ -24,7 +24,7 @@ Demo mode uses simulated problems, covers every severity and status, and never c
 
 - Find problems using host, description, status, severity and date filters; use wildcards or Python regular expressions.
 - Close, suppress, unsuppress and change suppression duration directly from the command line.
-- List, disable and enable trigger definitions, and clean up problems associated with disabled hosts, triggers or items.
+- List, disable and enable trigger definitions, undo ZPM's own trigger disabling using native Zabbix tags (Zabbix 8+), and clean up problems associated with disabled hosts, triggers or items.
 - Preview changes before applying them; explicit scope, confirmation, batch limits and action revalidation help prevent unintended writes.
 - Export as CSV or JSON for scripts and automation; sort and format interactive output.
 - Keep defaults in environment variables and override them on the command line.
@@ -109,6 +109,7 @@ Once the `zpm` command is available, try:
 | Preview a change to an existing suppression | `zpm --problem "*DNSSEC*" --change-suppression-duration --duration 30d --dry-run` |
 | List disabled trigger definitions | `zpm --list-disabled-triggers` |
 | Preview disabling matching triggers | `zpm --host "nas*" --problem "*archive_mounts*" --disable-trigger --dry-run` |
+| Preview re-enabling only triggers disabled by ZPM | `zpm --enable-disabled-trigger --dry-run` |
 
 For writes, start with `--dry-run`. Remove it when you are satisfied with the preview. Interactive writes normally require confirmation; `--yes` bypasses it and is intended for carefully tested automation. Use `--all` only when you really mean to act on all eligible objects. A problem is an event; a trigger is its definition. Trigger-definition actions do not accept problem-status filters.
 

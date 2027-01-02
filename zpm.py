@@ -42,8 +42,9 @@ request may have been applied; check actual state before retrying.
 Trigger management has a separate trigger.get inventory (host definitions
 only, no problem/event dependency). Writes select editable triggers, preview
 the fixed set, re-read each exact trigger ID and its selection metadata,
-submit trigger.update with only that ID and status, then verify the status
-via trigger.get. As with event writes, there is no compare-and-set API.
+submit trigger.update with that ID, status and (on Zabbix 8+) the updated
+trigger tags when needed. Verify status and tags via trigger.get. As with
+event writes, there is no compare-and-set API.
 
 The offline tests inject an in-memory RPC client into main(), exercising the
 decision paths and request parameters without credentials, network access or
@@ -84,7 +85,7 @@ from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_ope
 # Disabled triggers, hosts and items have distinct cleanup operations to
 # keep ordinary close commands away from disabled monitoring configuration.
 
-VERSION = "1.0.2"
+VERSION = "1.1.0"
 SEVERITIES = ("Not classified", "Information", "Warning", "Average", "High", "Disaster")
 # The built-in label palettes colour text only. Optional individual label
 # backgrounds and the report-wide base are handled separately. Adapt ZPM's established
@@ -161,7 +162,11 @@ CLOSE_ACTIONS = {"close", *CLEANUP_STATUSES}
 CHANGE_SUPPRESSION = "change-suppression-duration"
 DURATION_ACTIONS = {"suppress", CHANGE_SUPPRESSION}
 TRIGGER_LIST = "list-disabled-triggers"
-TRIGGER_WRITES = ("disable-trigger", "enable-trigger")
+ENABLE_ZPM_DISABLED = "enable-disabled-trigger"
+# Only a manually assigned, trigger-local tag is an ownership marker. Never
+# use an inherited host/template tag or an automatically discovered tag.
+ZPM_DISABLED_TAG = ("disabled-by", "zpm")
+TRIGGER_WRITES = ("disable-trigger", "enable-trigger", ENABLE_ZPM_DISABLED)
 TRIGGER_ACTIONS = (TRIGGER_LIST, *TRIGGER_WRITES)
 SORT_FIELDS = ("date", "host", "severity", "problem", "status", "time-left")
 READ_ACTIONS = ("list", TRIGGER_LIST)
@@ -416,16 +421,19 @@ class Rpc:
     def redact(self, message: str) -> str:
         return safe_text(str(message).replace(self.token, "[redacted]"))[:500]
 
-    def call(self, method: str, params: dict) -> Any:
+    def call(self, method: str, params: dict | list) -> Any:
         self.seq += 1
         # RPC correlation ID is independent of every Zabbix event ID: require
         # it back to avoid accepting an unrelated reply. Bearer auth is in the
         # header, not a legacy JSON auth property.
         packet = {"jsonrpc": "2.0", "method": method, "params": params, "id": self.seq}
+        headers = {"Content-Type": "application/json-rpc", "Accept": "application/json"}
+        # apiinfo.version is an unauthenticated method. All other requests
+        # retain bearer authentication, TLS validation and the no-redirect rule.
+        if method != "apiinfo.version":
+            headers["Authorization"] = "Bearer " + self.token
         request = Request(self.url, data=json.dumps(packet).encode("utf-8"),
-                          headers={"Authorization": "Bearer " + self.token,
-                                   "Content-Type": "application/json-rpc",
-                                   "Accept": "application/json"}, method="POST")
+                          headers=headers, method="POST")
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
                 # Read one extra byte to detect oversize instead of silently
@@ -944,6 +952,11 @@ class DemoRpc:
         self.triggers["96000014"] = {"triggerid": "96000014", "status": "1",
             "description": "Legacy service is not running", "priority": "2",
             "hosts": [{"hostid": "95000014", "host": "demo-legacy", "name": "demo-legacy", "status": "0"}]}
+        # Show both ordinary disabled triggers and one that ZPM can undo.
+        for trigger in self.triggers.values():
+            trigger["tags"] = [{"tag": "component", "value": "demo", "automatic": "1"}]
+        self.triggers["96000008"]["tags"].append(
+            {"tag": ZPM_DISABLED_TAG[0], "value": ZPM_DISABLED_TAG[1], "automatic": "0"})
 
     @staticmethod
     def suppression(expiry: int, maintenance: bool = False) -> dict:
@@ -962,6 +975,8 @@ class DemoRpc:
         return deepcopy([table[i] for i in (table if ids is None else ids) if i in table])
 
     def call(self, method: str, params: dict):
+        if method == "apiinfo.version":
+            return "8.0.1"
         if method == "settings.get":
             return {"ok_period": str(self.OK_PERIOD)}
         if method == "problem.get":
@@ -977,6 +992,15 @@ class DemoRpc:
             tid, status = str(params.get("triggerid")), str(params.get("status"))
             if tid not in self.triggers or status not in ("0", "1"):
                 raise ApiError("Demo: unsupported trigger update.")
+            if "tags" in params:
+                # Automatic discovery tags are not writable. Simulate the
+                # server retaining them and replacing only manually set tags.
+                existing = self.triggers[tid]["tags"]
+                automatic = [tag for tag in existing if str(tag["automatic"]) == "1"]
+                auto_pairs = {(tag["tag"], tag["value"]) for tag in automatic}
+                self.triggers[tid]["tags"] = automatic + [
+                    {"tag": tag["tag"], "value": tag["value"], "automatic": "0"}
+                    for tag in params["tags"] if (tag["tag"], tag["value"]) not in auto_pairs]
             self.triggers[tid]["status"] = status
             return {"triggerids": [tid]}
         if method == "event.get":
@@ -1379,8 +1403,43 @@ def change_suppression_duration(rpc, p: Problem, a: argparse.Namespace, row: dic
 # disabled trigger may have never produced a problem; inherited host triggers
 # are included, whereas template definitions (which can affect many hosts)
 # are outside the scope of this utility.
+def trigger_tags(obj: dict) -> list[dict]:
+    """Normalize direct trigger tags, including their read-only provenance."""
+    tags = obj.get("tags")
+    if not isinstance(tags, list):
+        raise ApiError("trigger.get: missing trigger tags; cannot safely change trigger configuration.")
+    normalized, seen = [], set()
+    for tag in tags:
+        if (not isinstance(tag, dict) or not isinstance(tag.get("tag"), str) or not tag["tag"]
+                or not isinstance(tag.get("value"), str) or str(tag.get("automatic")) not in ("0", "1")):
+            raise ApiError("trigger.get: invalid trigger tag metadata; nothing further changed.")
+        key = (tag["tag"], tag["value"])
+        if key in seen:
+            raise ApiError("trigger.get: ambiguous duplicate trigger tags; nothing further changed.")
+        seen.add(key)
+        normalized.append({"tag": key[0], "value": key[1], "automatic": str(tag["automatic"])})
+    return sorted(normalized, key=lambda tag: (tag["tag"], tag["value"]))
+
+
+def is_zpm_disabled_tag(tag: dict) -> bool:
+    return (tag["tag"], tag["value"]) == ZPM_DISABLED_TAG and tag["automatic"] == "0"
+
+
+def tagged_trigger_version(rpc, action: str) -> bool:
+    """Do not silently disable without a marker on older Zabbix versions."""
+    version = rpc.call("apiinfo.version", [])
+    match = re.fullmatch(r"(\d+)\.\d+\.\d+(?:[a-zA-Z0-9.+-]*)", version) if isinstance(version, str) else None
+    if match is None:
+        raise ApiError("apiinfo.version: cannot verify Zabbix version for trigger writes.")
+    supported = int(match.group(1)) >= 8
+    if not supported and action != "enable-trigger":
+        raise ApiError(f"--{action} requires Zabbix 8.0 or later for safe trigger tagging; server reports {version}. Nothing changed.")
+    return supported
+
+
 def trigger_inventory(rpc, ids: list[str] | None = None, *,
-                      status: str | None = None, editable: bool = False) -> list[dict]:
+                      status: str | None = None, editable: bool = False,
+                      with_tags: bool = False) -> list[dict]:
     params = {"output": ["triggerid", "description", "status", "priority"],
               "selectHosts": ["hostid", "host", "name", "status"],
               "templated": False, "expandDescription": True}
@@ -1388,6 +1447,10 @@ def trigger_inventory(rpc, ids: list[str] | None = None, *,
         params["filter"] = {"status": status}
     if editable:
         params["editable"] = True
+    if with_tags:
+        # selectTags returns the tags on the trigger itself, not the tags
+        # of its host/items/templates. The automatic field is read-only.
+        params["selectTags"] = ["tag", "value", "automatic"]
     objects = list(by_ids(rpc, "trigger.get", "triggerids", ids, params).values()) if ids else rows(rpc, "trigger.get", params)
     result, seen = [], set()
     for obj in objects:
@@ -1410,19 +1473,24 @@ def trigger_inventory(rpc, ids: list[str] | None = None, *,
             raise ApiError("trigger.get: cannot verify host-level trigger identity; nothing further changed.")
         if status is not None and state != status:
             continue
-        result.append({"trigger_id": tid, "status": "enabled" if state == "0" else "disabled",
+        row = {"trigger_id": tid, "status": "enabled" if state == "0" else "disabled",
                        "severity": priority, "severity_name": SEVERITIES[priority],
                        "trigger": description,
                        "hosts": sorted({h["name"] for h in hosts}),
                        "technical_hosts": sorted({h["host"] for h in hosts}),
-                       "host_ids": sorted({str(h["hostid"]) for h in hosts}, key=int)})
+                       "host_ids": sorted({str(h["hostid"]) for h in hosts}, key=int)}
+        if with_tags:
+            row["_tags"] = trigger_tags(obj)
+            row["disabled_by_zpm"] = any(is_zpm_disabled_tag(t) for t in row["_tags"])
+        result.append(row)
     return sorted(result, key=lambda row: (row["hosts"], row["trigger"].casefold(), int(row["trigger_id"])))
 
 
 def trigger_selected(row: dict, a: argparse.Namespace) -> bool:
     # Use the same literal / wildcard / partial / regex semantics as problem
     # filters, but match the trigger's expanded name, not historical events.
-    return (not a.trigger_id or row["trigger_id"] in a.trigger_id) and (
+    return (a.action != ENABLE_ZPM_DISABLED or row.get("disabled_by_zpm") is True) and (
+        not a.trigger_id or row["trigger_id"] in a.trigger_id) and (
         not a.host or any(matches(h, a.host, a.host_pattern, a.regex)
                           for h in row["hosts"] + row["technical_hosts"])) and (
         not a.problem or matches(row["trigger"], a.problem, a.problem_pattern, a.regex)) and (
@@ -1432,11 +1500,20 @@ def trigger_selected(row: dict, a: argparse.Namespace) -> bool:
 def execute_triggers(rpc, a: argparse.Namespace, report: dict) -> int:
     """Preview a fixed set of host triggers, recheck, update and verify each."""
     writing = a.action in TRIGGER_WRITES
+    with_tags = tagged_trigger_version(rpc, a.action) if writing else False
     initial = "0" if a.action == "disable-trigger" else "1"
     target = "1" if initial == "0" else "0"
-    chosen = [row for row in trigger_inventory(rpc, a.trigger_id, status=initial, editable=writing)
+    chosen = [row for row in trigger_inventory(rpc, a.trigger_id, status=initial, editable=writing,
+                                               with_tags=with_tags)
               if trigger_selected(row, a)]
-    report["triggers"] = [dict(row) for row in chosen]
+    # Refuse an automatic tag that happens to have the reserved marker's
+    # name/value: it cannot prove that ZPM disabled this trigger.
+    if a.action == "disable-trigger" and any(
+        (tag["tag"], tag["value"]) == ZPM_DISABLED_TAG and tag["automatic"] != "0"
+        for row in chosen for tag in row["_tags"]
+    ):
+        raise ApiError("An automatically discovered tag conflicts with disabled-by=zpm; nothing changed.")
+    report["triggers"] = [{k: v for k, v in row.items() if k != "_tags"} for row in chosen]
     report["matched"] = len(chosen)
     report["unmatched_trigger_ids"] = sorted(set(a.trigger_id or []) -
                                               {row["trigger_id"] for row in chosen}, key=int)
@@ -1483,7 +1560,7 @@ def execute_triggers(rpc, a: argparse.Namespace, report: dict) -> int:
         # Re-read exact identity, eligibility and scope; a changed name,
         # host association, severity or status invalidates the preview.
         try:
-            current = trigger_inventory(rpc, [tid], status=initial, editable=True)
+            current = trigger_inventory(rpc, [tid], status=initial, editable=True, with_tags=with_tags)
             if current != [original] or not trigger_selected(current[0], a):
                 row.update(outcome="skipped", detail="Trigger changed, disappeared or is no longer writable since preview.")
                 continue
@@ -1495,17 +1572,36 @@ def execute_triggers(rpc, a: argparse.Namespace, report: dict) -> int:
         # uncertain outcome and never substitute a different trigger ID.
         row["outcome"] = "unconfirmed"
         try:
-            confirmation = rpc.call("trigger.update", {"triggerid": tid, "status": int(target)})
+            params = {"triggerid": tid, "status": int(target)}
+            expected_tags = original.get("_tags", [])
+            if with_tags:
+                expected_tags = [tag for tag in expected_tags if not is_zpm_disabled_tag(tag)]
+                if target == "1":
+                    expected_tags.append({"tag": ZPM_DISABLED_TAG[0], "value": ZPM_DISABLED_TAG[1], "automatic": "0"})
+                expected_tags.sort(key=lambda tag: (tag["tag"], tag["value"]))
+                if expected_tags != original["_tags"]:
+                    # Send the marker and status in the same API request.
+                    # The Zabbix 8 update routine preserves automatic tags
+                    # even when omitted. Send only the complete manual set;
+                    # never turn a disappearing automatic tag into a manual
+                    # one or write the read-only automatic field.
+                    params["tags"] = [{"tag": tag["tag"], "value": tag["value"]}
+                                      for tag in expected_tags if tag["automatic"] == "0"]
+            confirmation = rpc.call("trigger.update", params)
             if not isinstance(confirmation, dict) or confirmation.get("triggerids") != [tid]:
                 raise ApiError("trigger.update: expected confirmation of the exact trigger ID.")
-            verified = trigger_inventory(rpc, [tid], status=target)
+            verified = trigger_inventory(rpc, [tid], status=target, with_tags=with_tags)
             if len(verified) != 1:
                 raise ApiError("trigger.update: could not verify the requested trigger status.")
+            if with_tags and verified[0]["_tags"] != expected_tags:
+                raise ApiError("trigger.update: could not verify the requested tags or preservation of existing tags.")
         except ApiError as exc:
             row["detail"] = str(exc)
             report["error"] = "Trigger update unconfirmed; batch stopped. Verify actual state before retrying."
             return API_FAILURE
         row.update(outcome="confirmed", status=verified[0]["status"])
+        if with_tags:
+            row["disabled_by_zpm"] = verified[0]["disabled_by_zpm"]
     return SKIPPED if report["unmatched_trigger_ids"] or any(
         row["outcome"] == "skipped" for row in report["triggers"]) else OK
 
@@ -2007,8 +2103,9 @@ Operations (choose one):
   --unsuppress                   Remove manual suppressions
   --change-suppression-duration  Change existing manual suppression time
   --list-disabled-triggers       List disabled trigger definitions
-  --disable-trigger              Disable matching enabled triggers
+  --disable-trigger              Disable and tag matching enabled triggers
   --enable-trigger               Re-enable matching disabled triggers
+  --enable-disabled-trigger      Re-enable only triggers disabled by ZPM
 
 Filters:
   --host NAME, --problem TEXT    Match host or problem; * and ? wildcards
@@ -2030,8 +2127,7 @@ Safety and output:
 Examples: zpm --demo
           zpm --problem '*DNSSEC*' --suppress --duration 90d --dry-run
 Command-line settings override ZPM_ environment defaults. See README.
-Writes require confirmation; unfiltered writes require --all (except cleanup).
-
+Writes require confirmation; unfiltered writes require --all unless the action defines its own scope.
 More help:
   zpm --help-examples            Practical command examples
   zpm --help-all                 Complete option reference and advanced settings
@@ -2263,6 +2359,11 @@ Trigger management (actual host triggers, not problem events):
   Disable an exact trigger ID (interactive confirmation unless --yes):
     zpm --disable-trigger --trigger-id 12345
 
+  Undo ZPM's own trigger disabling (tag disabled-by=zpm):
+    zpm --enable-disabled-trigger --dry-run
+
+    zpm --enable-disabled-trigger --host 'nas*'
+
   Re-enable disabled triggers by ID or by host and description:
     zpm --enable-trigger --trigger-id 12345 --dry-run
 
@@ -2276,6 +2377,8 @@ Trigger management (actual host triggers, not problem events):
   Disabling stops trigger evaluation until re-enabled; permanent suppression
   instead silences notifications for the current problem. Trigger changes
   require editable host triggers and Admin/Super admin API permissions.
+  Tagged disabling and enabling only ZPM-disabled triggers require Zabbix 8+.
+  Re-enabling via ZPM removes its marker, preserving other tags.
 
 Pager preferences (Linux/macOS):
   Use your preferred pager for long interactive help and listings:
@@ -2352,6 +2455,10 @@ explicit event-only switches are rejected. In particular, omit --status (even
 --problem (trigger name), --severity or --trigger-id. --disable-trigger and
 --enable-trigger require a filter or --all and change trigger configuration,
 including triggers without outstanding problems, not just problem events.
+--disable-trigger adds the trigger-local tag disabled-by=zpm (Zabbix 8+).
+--enable-disabled-trigger selects disabled triggers with that manual tag;
+its built-in scope needs no additional filter or --all. Both enable actions
+remove ZPM's marker when present on Zabbix 8+, preserving every other tag.
 Only editable host triggers are selected for writes; template definitions
 are excluded. --close-disabled-triggers does not disable triggers.
 
@@ -2379,9 +2486,15 @@ Environment defaults:
 
 
 def parser() -> argparse.ArgumentParser:
+    # Python 3.14 added automatic argparse colours, which depend on stdout
+    # and environment settings. Keep help and usage errors consistent across
+    # Python versions and terminal/pager/redirected output. ZPM's report
+    # colour options are independent of argparse's formatting.
+    help_options = {"color": False} if sys.version_info >= (3, 14) else {}
     p = PagingArgumentParser(description="Zabbix Problem Manager CLI: manage problems, manual suppressions and host trigger definitions.\n\n" + LIVE_REQUIREMENTS,
                                 formatter_class=argparse.RawDescriptionHelpFormatter,
-                                epilog=HELP_EXAMPLES.rstrip() + "\n\n" + HELP_REFERENCE_NOTES, allow_abbrev=False)
+                                epilog=HELP_EXAMPLES.rstrip() + "\n\n" + HELP_REFERENCE_NOTES, allow_abbrev=False,
+                                **help_options)
     p.add_argument("--help-all", action=HelpSectionAction, const="all", nargs=0, default=argparse.SUPPRESS,
                    help="Show the complete reference, including advanced options and detailed examples, then exit.")
     p.add_argument("--help-examples", action=HelpSectionAction, const="examples", nargs=0, default=argparse.SUPPRESS,
@@ -2401,8 +2514,9 @@ def parser() -> argparse.ArgumentParser:
         ("unsuppress", "Remove verified manual suppressions, never maintenance."),
         (CHANGE_SUPPRESSION, "Change verified manual suppression duration; briefly unsuppresses then re-suppresses each matching event."),
         (TRIGGER_LIST, "List disabled host trigger definitions, including those without outstanding problems."),
-        ("disable-trigger", "Disable matching enabled, editable host triggers; stops trigger evaluation until re-enabled."),
+        ("disable-trigger", "Disable matching enabled, editable host triggers and add disabled-by=zpm (Zabbix 8+)."),
         ("enable-trigger", "Enable matching disabled, editable host triggers."),
+        (ENABLE_ZPM_DISABLED, "Re-enable only disabled, editable host triggers with the manual disabled-by=zpm tag (Zabbix 8+); remove that tag."),
     ]:
         action.add_argument("--" + name, dest="action", action="store_const", const=name, help=help_text)
     p.set_defaults(action=None)
@@ -2822,6 +2936,7 @@ def apply_environment(p: argparse.ArgumentParser, a: argparse.Namespace):
             TRIGGER_LIST: "lists disabled triggers",
             "disable-trigger": "disables matching enabled triggers",
             "enable-trigger": "enables matching disabled triggers",
+            ENABLE_ZPM_DISABLED: "enables only triggers marked as disabled by ZPM",
         }[a.action]
         for dest, flag in (("status", "--status"), ("event_id", "--event-id"),
                            ("older_than", "--older-than"), ("newer_than", "--newer-than"), ("date_from", "--from"),
@@ -3022,7 +3137,7 @@ def parse(argv: list[str] | None = None) -> argparse.Namespace:
             if a.raw or a.json or a.csv or not interactive_terminal():
                 p.error("A write action requires --yes or --dry-run when not using interactive text output. Use --dry-run to preview or --yes to apply.")
             a.interactive = True
-        if not write_filters and not a.all and a.action not in CLEANUP_STATUSES:
+        if not write_filters and not a.all and a.action not in CLEANUP_STATUSES and a.action != ENABLE_ZPM_DISABLED:
             if a.action in TRIGGER_ACTIONS:
                 p.error("No trigger filters specified. Use --host, --problem, --severity or --trigger-id, or --all to explicitly select every eligible trigger.")
             p.error("An unfiltered write requires --all. Choose a filter that narrows the selection, or explicitly select all eligible problems. Disabled cleanup actions already define their scope.")
@@ -3083,8 +3198,8 @@ def new_report(a: argparse.Namespace) -> dict:
         del report["problems"], report["unmatched_event_ids"]
         report.update(triggers=[], unmatched_trigger_ids=[])
         if a.action == "disable-trigger":
-            report["trigger_warning"] = "Disabling triggers stops evaluation until re-enabled."
-        elif a.action == "enable-trigger":
+            report["trigger_warning"] = "Disabling triggers stops evaluation and adds the disabled-by=zpm tag."
+        elif a.action in ("enable-trigger", ENABLE_ZPM_DISABLED):
             report["trigger_warning"] = "Re-enabling triggers can generate new problems and notifications."
     if a.demo:
         report["demo"] = True
@@ -3212,8 +3327,9 @@ def display_scope(a: argparse.Namespace, recent_period: int | None = None) -> li
 
 def report_scope(a: argparse.Namespace, recent_period: int | None = None) -> list[str]:
     if a.action in TRIGGER_ACTIONS:
-        state = "Enabled, editable" if a.action == "disable-trigger" else "Disabled, editable" if a.action == "enable-trigger" else "Disabled"
-        return [f"Showing: {state} host triggers" + (" (demo)" if a.demo else "")]
+        state = "Enabled, editable" if a.action == "disable-trigger" else "Disabled, editable" if a.action in TRIGGER_WRITES else "Disabled"
+        tagged = " marked disabled-by=zpm" if a.action == ENABLE_ZPM_DISABLED else ""
+        return [f"Showing: {state} host triggers{tagged}" + (" (demo)" if a.demo else "")]
     lines = display_scope(a, recent_period)
     if a.demo:
         if set(a.status or []) == set(STATUSES):

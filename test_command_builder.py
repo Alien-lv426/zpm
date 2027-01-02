@@ -182,6 +182,19 @@ class CommandBuilderTests(unittest.TestCase):
         self.assertIsNone(a.sort_by)
         self.assertEqual(a.max_actions,5)
 
+    def test_enable_zpm_disabled_trigger_scope(self):
+        op = {"operation": "enable-disabled-trigger"}
+        unrestricted, filtered, all_result = self.compose([op, {**op, "host": "nas*"},
+                                                               {**op, "all": True}])
+        self.assertEqual(unrestricted["command"], "zpm --enable-disabled-trigger --no-demo --dry-run")
+        a = self.parsed(unrestricted, {"ZPM_STATUS": "resolved"})
+        self.assertEqual(a.action, zpm.ENABLE_ZPM_DISABLED)
+        self.assertIsNone(a.status)
+        self.assertTrue(a.dry_run)
+        self.assertEqual(self.parsed(filtered).host, "nas*")
+        self.assertIsNone(self.parsed(all_result, {"ZPM_HOST": "nas1"}).host)
+        self.assertIn("disabled by ZPM", all_result["selected"][0])
+
     def test_write_guard_and_invalid_inputs(self):
         cases = [
             {"operation":"close"},

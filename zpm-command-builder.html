@@ -110,7 +110,7 @@ details[open] > summary .details-error { display:none; }
             <select id="operation">
               <optgroup label="Problems"><option value="list">List problems</option><option value="close">Close problems</option><option value="suppress">Suppress problems</option><option value="unsuppress">Remove suppression</option><option value="change-suppression-duration">Change suppression duration</option></optgroup>
               <optgroup label="Clean up disabled problems"><option value="close-disabled-triggers">Close problems with disabled triggers</option><option value="close-disabled-hosts">Close problems on disabled hosts</option><option value="close-disabled-items">Close problems with disabled items</option></optgroup>
-              <optgroup label="Trigger definitions"><option value="list-disabled-triggers">List disabled triggers</option><option value="disable-trigger">Disable triggers</option><option value="enable-trigger">Enable triggers</option></optgroup>
+              <optgroup label="Trigger definitions"><option value="list-disabled-triggers">List disabled triggers</option><option value="disable-trigger">Disable triggers</option><option value="enable-trigger">Enable triggers</option><option value="enable-disabled-trigger">Enable triggers disabled by ZPM</option></optgroup>
             </select>
             <span class="hint" id="operation-hint"></span>
           </label>
@@ -238,7 +238,7 @@ details[open] > summary .details-error { display:none; }
 <script id="builder-core">
 const ZPMBuilder = (() => {
   "use strict";
-  const VERSION = "1.0.2";
+  const VERSION = "1.1.0";
   const STATUSES = ["active","acknowledged","suppressed","disabled-trigger","disabled-host","disabled-item","unavailable","resolved","closed"];
   const SEVERITIES = ["Not classified","Information","Warning","Average","High","Disaster"];
   const ACTIONS = {
@@ -251,8 +251,9 @@ const ZPMBuilder = (() => {
     "close-disabled-hosts": ["Close problems on disabled hosts","Clean up outstanding problems on explicitly disabled hosts."],
     "close-disabled-items": ["Close problems with disabled items","Clean up outstanding problems associated with disabled items."],
     "list-disabled-triggers": ["List disabled triggers","Read disabled trigger definitions, even those with no outstanding problem."],
-    "disable-trigger": ["Disable triggers","Stop evaluation of matching enabled host triggers until re-enabled."],
-    "enable-trigger": ["Enable triggers","Re-enable matching disabled host triggers."]
+    "disable-trigger": ["Disable triggers","Stop evaluation of matching enabled host triggers and mark them disabled-by=zpm (Zabbix 8+)."],
+    "enable-trigger": ["Enable triggers","Re-enable matching disabled host triggers."],
+    "enable-disabled-trigger": ["Enable triggers disabled by ZPM","Only re-enable disabled host triggers marked disabled-by=zpm (Zabbix 8+)."]
   };
   const defaults = () => ({
     operation:"list", demo:false, forceLive:false, all:false, host:"", problem:"", matching:"", statuses:[], severities:[],
@@ -261,11 +262,11 @@ const ZPMBuilder = (() => {
     pager:"", colour:"", theme:"", colourMap:"", url:"", tokenFile:"", ca:"", tls:"", timeout:"",
     shell:"powershell", launcher:"zpm"
   });
-  const triggerAction = op => ["list-disabled-triggers","disable-trigger","enable-trigger"].includes(op);
+  const triggerAction = op => ["list-disabled-triggers","disable-trigger","enable-trigger","enable-disabled-trigger"].includes(op);
   const writeAction = op => !["list","list-disabled-triggers"].includes(op);
   const cleanup = op => op.startsWith("close-disabled-");
   const needsDuration = op => ["suppress","change-suppression-duration"].includes(op);
-  const intrinsic = op => cleanup(op) || ["unsuppress","change-suppression-duration"].includes(op);
+  const intrinsic = op => cleanup(op) || ["unsuppress","change-suppression-duration","enable-disabled-trigger"].includes(op);
   // Interactive terminal confirmation always needs table output. Derive the
   // effective format without overwriting the user's saved choice in the form.
   const effectiveFormat = s => writeAction(s.operation) && s.consent === "prompt" ? "table" : s.format;
@@ -275,6 +276,7 @@ const ZPMBuilder = (() => {
   function allLabel(op,demo) {
     if (op === "list") return demo ? "Show all sample problem statuses" : "Ignore saved filters — show all open problems";
     if (op === "list-disabled-triggers") return "Ignore saved filters — show all disabled triggers";
+    if (op === "enable-disabled-trigger") return "Ignore saved filters - all triggers disabled by ZPM";
     if (["unsuppress","change-suppression-duration"].includes(op)) return "Select all eligible suppressed problems";
     return triggerAction(op) ? "Select all eligible triggers" : "Select all eligible problems";
   }
@@ -414,14 +416,14 @@ const ZPMBuilder = (() => {
       const severityNarrows = sev.length>0 && sev.length<SEVERITIES.length;
       const narrowed = nonempty(s.host)||nonempty(s.problem)||nonempty(s.ids)||severityNarrows||
         statusNarrows||(!trigger&&(nonempty(s.from)||nonempty(s.to)||nonempty(s.age)||nonempty(s.newerAge)));
-      if (writing && !cleanup(op) && !narrowed) {
+      if (writing && !cleanup(op) && op !== "enable-disabled-trigger" && !narrowed) {
         const broad = [!intrinsic(op)&&statuses.length===7?"all open statuses":"",sev.length===SEVERITIES.length?"all severities":""].filter(Boolean);
         const instruction = broad.length ? "Selecting "+broad.join(" and ")+" does not narrow the selection. Choose a narrower filter" : "Choose at least one narrowing filter";
         issue("scope-required",instruction+" below, or explicitly select all eligible "+(trigger?"triggers.":"problems."));
       }
       // Only guard write scope. Read-only listings may use the inherited
       // selection as usual without emitting an unnecessary negation.
-      if (writing && !selected.length) add("--no-all");
+      if (writing && !selected.length && op !== "enable-disabled-trigger") add("--no-all");
     }
     if (writing) {
       if (needsDuration(op)) {
@@ -584,7 +586,7 @@ const ZPMBuilder = (() => {
     $("scope-heading").textContent=trigger?"Which triggers?":"Which problems?";
     $("all-label").textContent=B.allLabel(op,s.demo);
     $("scope-hint").textContent=s.demo?"Demo ignores saved selection filters. Only the filters you enter here are applied.":write||s.forceLive?"Blank filters inherit your existing ZPM environment settings unless the operation defines that filter.":"In live mode, blank filters inherit your existing ZPM environment settings. Demo ignores saved selection filters.";
-    $("all-hint").textContent=op==="list"?(s.demo?"Includes all sample statuses, including historical recoveries.":"Clears inherited filters. For live historical problems, select Any status instead."):op==="list-disabled-triggers"?"Clears inherited filters; the listing still includes disabled triggers only.":"Clears inherited filters. Only use this when you really mean all.";
+    $("all-hint").textContent=op==="list"?(s.demo?"Includes all sample statuses, including historical recoveries.":"Clears inherited filters. For live historical problems, select Any status instead."):op==="list-disabled-triggers"?"Clears inherited filters; the listing still includes disabled triggers only.":op==="enable-disabled-trigger"?"Clears inherited filters; only triggers marked as disabled by ZPM are eligible.":"Clears inherited filters. Only use this when you really mean all.";
     $("all-note").textContent=trigger?"All scope selected. Host, trigger name, severity and ID filters will not be added.":"All scope selected. Host, description, status, severity, ID, age and date filters will not be added.";
     show("all-note",s.all);show("filters",!s.all);
     $("problem-label").textContent=trigger?"Trigger name":"Problem description";

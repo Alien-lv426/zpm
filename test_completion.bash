@@ -58,7 +58,7 @@ assert_completion high=-/yellow --colour-map high=-/ye
 assert_completion high=white/-:default --colour-map high=white/-:def
 assert_completion --list-disabled-triggers --list-d
 assert_completion --disable-trigger --disable
-assert_completion --enable-trigger --enable
+assert_completion $'--enable-disabled-trigger\n--enable-trigger' --enable
 assert_completion --trigger-id --trigger
 assert_completion any --status an
 assert_completion --status=any --status=an

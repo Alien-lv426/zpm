@@ -1,4 +1,4 @@
-# ZPM CLI — full reference (v1.0.2)
+# ZPM CLI - full reference (v1.1.0)
 
 A standalone command-line utility for managing Zabbix
 trigger problems and host trigger definitions. It connects directly to the Zabbix JSON-RPC API; no
@@ -21,7 +21,7 @@ cron jobs and PowerShell automation.
 - If Zabbix uses a private CA, a PEM CA certificate file.
 
 The API methods and bearer-token authentication target modern Zabbix
-releases (7.x/8.x). The regression suite uses a simulated API; trigger-management operations have not yet been comprehensively validated against a live Zabbix server. The same source is intended for Windows, Linux x86-64 and
+releases (7.x/8.x). Tagged disabling and enabling only ZPM-disabled triggers require Zabbix 8.0 or later, which supports manually editing tags on discovered triggers. The regression suite uses a simulated API; trigger-management operations have not yet been comprehensively validated against a live Zabbix server. The same source is intended for Windows, Linux x86-64 and
 Linux ARM64 where Python is available.
 
 ## Install
@@ -109,7 +109,8 @@ result. Only options relevant to your chosen operation are shown. Click
 - Changing operations defaults to preview for writes. You must select a
   narrowing filter or explicitly select all (the three disabled-problem
   cleanup operations already define a scope and explicitly select their
-  disabled status to override ordinary listing defaults). Remove suppression
+  disabled status to override ordinary listing defaults; enabling triggers
+  disabled by ZPM also defines its own tag-based scope). Remove suppression
   automatically selects suppressed problems, overriding ordinary saved status
   defaults, but still requires a narrowing filter or explicit all-scope.
   Selecting every severity or every open status alone is not a narrowing
@@ -348,6 +349,7 @@ to use the normal Python validation settings.
 | --list-disabled-triggers | ZPM_LIST_DISABLED_TRIGGERS | 1 |
 | --disable-trigger | ZPM_DISABLE_TRIGGER | 1 |
 | --enable-trigger | ZPM_ENABLE_TRIGGER | 1 |
+| --enable-disabled-trigger | ZPM_ENABLE_DISABLED_TRIGGER | 1 |
 | any operation | ZPM_ACTION | close-disabled-hosts |
 | --url | ZPM_URL | https://zabbix.example/api_jsonrpc.php |
 | --ca | ZPM_CA | /etc/zpm/local-ca.pem |
@@ -1335,6 +1337,32 @@ definition. An event ID is not a trigger ID.
 
     zpm --disable-trigger --trigger-id 12345 --yes
 
+On Zabbix 8 or later, disabling a trigger adds the manual trigger tag
+`disabled-by=zpm` in the same API update as the status change. All other
+manual and automatic tags are preserved. No local journal is required.
+ZPM never adds its marker to triggers already disabled.
+
+To undo ZPM's own disabling, use:
+
+    zpm --enable-disabled-trigger --dry-run
+
+    zpm --enable-disabled-trigger
+
+    zpm --enable-disabled-trigger --host 'nas*'
+
+The exact, manually assigned trigger-local tag defines the operation's
+scope; no additional filter or --all is necessary. Host, description,
+severity and trigger ID filters can narrow it further. --all clears
+inherited filters but still selects only disabled triggers with the marker.
+The tag is removed on re-enabling through ZPM. If you re-enable a trigger
+outside ZPM, remove the reserved tag yourself to avoid leaving a stale
+ownership marker. An arbitrary user-created tag of the same name and value
+is indistinguishable from the marker, so reserve that pair for ZPM.
+
+On Zabbix versions older than 8, tagged disabling and the tag-based undo
+operation are rejected before writes; ordinary --enable-trigger still
+works using the original status-only update.
+
 Re-enable matching **disabled** triggers:
 
     zpm --enable-trigger --trigger-id 12345 --dry-run
@@ -1348,7 +1376,7 @@ severity and exact ID filters. The matching rules, including literal,
 wildcards, --partial and --regex, are unchanged. --trigger-id accepts
 multiple IDs, either comma separated, space separated or repeated.
 
-The three actions have ZPM_ environment equivalents in the defaults table.
+The four actions have ZPM_ environment equivalents in the defaults table.
 ZPM_TRIGGER_ID applies only to trigger actions. Common selection filters
 (ZPM_HOST, ZPM_PROBLEM, ZPM_SEVERITY) still apply. Inherited event-only
 settings (such as ZPM_STATUS=active,resolved, ZPM_EVENT_ID, ZPM_FROM,
@@ -1366,14 +1394,20 @@ Use --all on a listing to clear
 inherited filters, or on a write to explicitly select every eligible
 trigger; use --dry-run to review that scope first.
 
-Both write actions require a filter or --all, preview/confirmation or
---yes, and respect --max-actions (default 100). Only editable host-level
+The ordinary enable and disable write actions require a filter or --all.
+The tag-based enable action has an intrinsic scope. All three require
+preview/confirmation or --yes and respect --max-actions (default 100). Only editable host-level
 triggers in the required starting state are selected. Each exact trigger
 ID and its selection metadata is revalidated immediately before writing;
-ZPM sends only the ID and new enabled/disabled status with trigger.update,
-and reads the resulting status back before reporting confirmed. Any
+ZPM sends the ID, new enabled/disabled status, and complete manual tag set
+when a tag needs changing. Automatically discovered tags are protected by
+Zabbix 8 and are not written back as manual tags. ZPM reads the resulting
+status and tags back before reporting confirmed. JSON reports on Zabbix 8
+trigger writes include disabled_by_zpm (the observed manual marker).
+Any
 unconfirmed update stops the batch without automatic retries. This is not
-an atomic transaction. Re-enabling a trigger can generate fresh problems
+an atomic multi-trigger transaction, and simultaneous external edits may
+race the pre-write validation. Re-enabling a trigger can generate fresh problems
 and notifications. Preview is not a substitute for appropriate permissions.
 
 These commands do not acknowledge, suppress or close any existing problem.
@@ -1390,6 +1424,8 @@ Try the new operations entirely offline:
     zpm --demo --disable-trigger --host demo-web01 --dry-run
 
     zpm --demo --enable-trigger --trigger-id 96000014 --yes
+
+    zpm --demo --enable-disabled-trigger --dry-run
 
 The demo includes a disabled trigger that has never produced a sample
 problem. Changes are simulated and discarded on exit. Trigger reports
@@ -1603,7 +1639,7 @@ the API user cannot see cannot be reliably listed or modified.
   operation without prompting. They are mutually exclusive. Redirected
   stdin/stdout, --json, --csv and --raw require one of these explicit flags.
 - Unfiltered regular writes additionally require --all. Each disabled-component
-  cleanup command is already an explicit scope.
+  cleanup command and --enable-disabled-trigger already define an explicit scope.
 - A maximum of 100 eligible events or triggers per write batch by default.
   --max-actions N changes the limit explicitly. The entire write batch
   is refused if the eligible count exceeds it; no partial first-N write.
